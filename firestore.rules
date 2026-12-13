@@ -29,13 +29,18 @@ service cloud.firestore {
         request.auth.token.email.lower() == 'manuschaitawalai@gmail.com';
     }
 
+    function adminDocIdForEmail(email) {
+      return email.lower().replace('[^a-z0-9]', '_');
+    }
+
     function isAdmin() {
       return isPrimaryAdmin() || (
         request.auth != null &&
         request.auth.token.email_verified == true &&
         request.auth.token.email is string &&
         request.auth.token.email.size() > 0 &&
-        exists(/databases/$(database)/documents/adminEmails/$(request.auth.token.email.lower().replace('[^a-z0-9]', '_')))
+        exists(/databases/$(database)/documents/adminEmails/$(adminDocIdForEmail(request.auth.token.email))) &&
+        get(/databases/$(database)/documents/adminEmails/$(adminDocIdForEmail(request.auth.token.email))).data.active == true
       );
     }
 
@@ -337,10 +342,11 @@ service cloud.firestore {
       return data.keys().hasAll(['email', 'addedBy', 'active', 'createdAt']) &&
         data.keys().hasOnly(['email', 'addedBy', 'active', 'createdAt']) &&
         isValidBoundedString(data.email, 5, 120) &&
-        emailDocId == data.email.lower().replace('[^a-z0-9]', '_') &&
+        data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$') &&
+        emailDocId == adminDocIdForEmail(data.email) &&
         isValidBoundedString(data.addedBy, 5, 120) &&
         data.active is bool &&
-        data.createdAt == request.time;
+        data.createdAt is timestamp;
     }
 
     function isValidAnonStatsEvent(data) {
@@ -723,18 +729,25 @@ service cloud.firestore {
     // Admin Allowlist (Primary admin + invited admins)
     match /adminEmails/{emailDocId} {
       allow get: if isValidId(emailDocId) && (
-        isPrimaryAdmin() ||
+        isAdmin() ||
         (request.auth != null &&
          request.auth.token.email_verified == true &&
          request.auth.token.email is string &&
-         emailDocId == request.auth.token.email.lower().replace('[^a-z0-9]', '_'))
+         emailDocId == adminDocIdForEmail(request.auth.token.email))
       );
-      allow list: if isAdmin() && resource.data.active == true;
+      allow list: if isAdmin();
       allow create: if isValidId(emailDocId) &&
         isAdmin() &&
         isValidAdminEmailEntry(incoming(), emailDocId) &&
+        incoming().active == true &&
         incoming().createdAt == request.time;
-      allow update: if false;
+      allow update: if isValidId(emailDocId) &&
+        isAdmin() &&
+        isValidAdminEmailEntry(incoming(), emailDocId) &&
+        incoming().email == existing().email &&
+        incoming().active == true &&
+        incoming().createdAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['addedBy', 'active', 'createdAt']);
       allow delete: if isValidId(emailDocId) && isAdmin();
     }
 

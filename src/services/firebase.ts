@@ -317,29 +317,34 @@ export function isEmbeddedInAppBrowser(): boolean {
   );
 }
 
-export function markAdminRedirectPending(): void {
+export function markAdminRedirectPending(kind: 'login' | 'sheets' = 'login'): void {
   if (typeof window === 'undefined') return;
   try {
-    window.sessionStorage.setItem(ADMIN_REDIRECT_FLAG_KEY, String(Date.now()));
+    window.sessionStorage.setItem(ADMIN_REDIRECT_FLAG_KEY, `${kind}:${Date.now()}`);
   } catch {
     // ignore storage restrictions
   }
 }
 
-export function hasAdminRedirectPending(): boolean {
-  if (typeof window === 'undefined') return false;
+function readAdminRedirectKind(): 'login' | 'sheets' | null {
+  if (typeof window === 'undefined') return null;
   try {
     const raw = window.sessionStorage.getItem(ADMIN_REDIRECT_FLAG_KEY);
-    if (!raw) return false;
-    const ts = Number(raw);
+    if (!raw) return null;
+    const [kindPart, tsPart] = raw.includes(':') ? raw.split(':') : ['login', raw];
+    const ts = Number(tsPart);
     if (Number.isFinite(ts) && Date.now() - ts > 15 * 60 * 1000) {
       window.sessionStorage.removeItem(ADMIN_REDIRECT_FLAG_KEY);
-      return false;
+      return null;
     }
-    return true;
+    return kindPart === 'sheets' ? 'sheets' : 'login';
   } catch {
-    return false;
+    return null;
   }
+}
+
+export function hasAdminRedirectPending(): boolean {
+  return readAdminRedirectKind() !== null;
 }
 
 export function clearAdminRedirectPending(): void {
@@ -375,14 +380,18 @@ export async function consumeAdminRedirectResult(): Promise<{
   wasPending: boolean;
   redirectBlockedOrEmpty: boolean;
 }> {
-  const wasPending = hasAdminRedirectPending();
+  const pendingKind = readAdminRedirectKind();
+  const wasPending = pendingKind !== null;
   const { adminAuth } = getAdminServices();
   try {
     const cred = await getRedirectResult(adminAuth, browserPopupRedirectResolver);
     clearAdminRedirectPending();
     if (cred?.user) {
       const oauthCred = GoogleAuthProvider.credentialFromResult(cred);
-      const hasSheetsAccess = storeMemoryWorkspaceToken(oauthCred?.accessToken);
+      const hasSheetsAccess =
+        pendingKind === 'sheets'
+          ? storeMemoryWorkspaceToken(oauthCred?.accessToken)
+          : Boolean(getWorkspaceSheetsAccessToken());
       return {
         user: cred.user,
         hasSheetsAccess,
@@ -406,8 +415,10 @@ export async function signInAdminWithGoogle(options?: {
   preferRedirect?: boolean;
 }): Promise<{ user: User; hasSheetsAccess: boolean; redirected?: false } | { redirected: true }> {
   const { adminAuth } = getAdminServices();
+  // Use standard Firebase Google Sign-In (without sensitive Drive/Sheets scopes) so ANY
+  // added Gmail admin can immediately sign in to /admin without hitting Google OAuth
+  // Testing-mode consent restrictions. Sheets/Drive scopes are requested separately on demand.
   const provider = new GoogleAuthProvider();
-  WORKSPACE_SHEETS_SCOPES.forEach((scope) => provider.addScope(scope));
   provider.setCustomParameters({ prompt: 'select_account' });
 
   const canUseRedirect = !isRunningInsideIframe();
@@ -420,8 +431,7 @@ export async function signInAdminWithGoogle(options?: {
   adminSignInInProgress = true;
   try {
     const cred = await signInWithPopup(adminAuth, provider, browserPopupRedirectResolver);
-    const oauthCred = GoogleAuthProvider.credentialFromResult(cred);
-    const hasSheetsAccess = storeMemoryWorkspaceToken(oauthCred?.accessToken);
+    const hasSheetsAccess = Boolean(getWorkspaceSheetsAccessToken());
     return { user: cred.user, hasSheetsAccess, redirected: false };
   } catch (err) {
     if (canUseRedirect && isLikelyMobileBrowser() && shouldFallbackToRedirect(err)) {
@@ -449,7 +459,7 @@ export async function authorizeWorkspaceSheetsAccess(options?: {
 
   const canUseRedirect = !isRunningInsideIframe();
   if (options?.preferRedirect && canUseRedirect) {
-    markAdminRedirectPending();
+    markAdminRedirectPending('sheets');
     await signInWithRedirect(adminAuth, provider, browserPopupRedirectResolver);
     throw new Error('ADMIN_REDIRECT_STARTED');
   }
@@ -466,7 +476,7 @@ export async function authorizeWorkspaceSheetsAccess(options?: {
     return token;
   } catch (err) {
     if (canUseRedirect && isLikelyMobileBrowser() && shouldFallbackToRedirect(err)) {
-      markAdminRedirectPending();
+      markAdminRedirectPending('sheets');
       await signInWithRedirect(adminAuth, provider, browserPopupRedirectResolver);
       throw new Error('ADMIN_REDIRECT_STARTED');
     }
@@ -1460,45 +1470,78 @@ export interface AdminEmailRecord {
 }
 
 export async function listAdminEmailsFromCloud(): Promise<AdminEmailRecord[]> {
-  const { adminDb } = getAdminServices();
-  const q = query(collection(adminDb, 'adminEmails'), where('active', '==', true), limit(50));
-  const snap = await getDocs(q);
-  return snap.docs
-    .map((d) => {
-      const data = d.data();
-      const ts = data.createdAt as Timestamp | undefined;
-      return {
-        id: d.id,
-        email: String(data.email || ''),
-        addedBy: String(data.addedBy || ''),
-        active: Boolean(data.active),
-        createdAtMs: ts?.toMillis ? ts.toMillis() : 0,
-      };
-    })
-    .sort((a, b) => a.email.localeCompare(b.email));
+  const { adminAuth, adminDb } = getAdminServices();
+  try {
+    const q = query(collection(adminDb, 'adminEmails'), limit(100));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => {
+        const data = d.data();
+        const ts = data.createdAt as Timestamp | undefined;
+        return {
+          id: d.id,
+          email: String(data.email || '').trim().toLowerCase(),
+          addedBy: String(data.addedBy || ''),
+          active: data.active !== false,
+          createdAtMs: ts?.toMillis ? ts.toMillis() : 0,
+        };
+      })
+      .filter((item) => item.active && item.email.length >= 5)
+      .sort((a, b) => a.email.localeCompare(b.email));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'adminEmails', adminAuth);
+  }
 }
 
-export async function addAdminEmailToCloud(email: string): Promise<void> {
+export async function addAdminEmailToCloud(email: string): Promise<AdminEmailRecord> {
   const { adminAuth, adminDb } = getAdminServices();
   const clean = email.trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean) || clean.length < 5 || clean.length > 120) {
-    throw new Error('รูปแบบอีเมลไม่ถูกต้อง');
+    throw new Error('รูปแบบอีเมลไม่ถูกต้อง กรุณากรอกอีเมลให้ครบถ้วน เช่น example@gmail.com');
+  }
+  if ((PRIMARY_ADMIN_EMAILS as readonly string[]).includes(clean)) {
+    throw new Error(`อีเมล ${clean} เป็นแอดมินหลักของระบบอยู่แล้วค่ะ`);
   }
   if (!adminAuth.currentUser?.email) {
-    throw new Error('กรุณาเข้าสู่ระบบผู้ดูแลก่อนค่ะ');
+    throw new Error('กรุณาเข้าสู่ระบบแอดมินก่อนเพิ่มรายชื่อค่ะ');
   }
+  const addedBy = clampStr(adminAuth.currentUser.email.trim().toLowerCase(), 120);
   const docId = toAdminEmailDocId(clean);
-  await setDoc(doc(adminDb, 'adminEmails', docId), {
-    email: clean,
-    addedBy: clampStr(adminAuth.currentUser.email.toLowerCase(), 120),
-    active: true,
-    createdAt: serverTimestamp(),
-  });
+  const targetRef = doc(adminDb, 'adminEmails', docId);
+  try {
+    await setDoc(targetRef, {
+      email: clean,
+      addedBy,
+      active: true,
+      createdAt: serverTimestamp(),
+    });
+    const verifiedSnap = await getDoc(targetRef);
+    const saved = verifiedSnap.data();
+    const ts = saved?.createdAt as Timestamp | undefined;
+    return {
+      id: docId,
+      email: String(saved?.email || clean),
+      addedBy: String(saved?.addedBy || addedBy),
+      active: saved?.active !== false,
+      createdAtMs: ts?.toMillis ? ts.toMillis() : Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `adminEmails/${docId}`, adminAuth);
+  }
 }
 
 export async function removeAdminEmailFromCloud(emailDocId: string): Promise<void> {
-  const { adminDb } = getAdminServices();
-  await deleteDoc(doc(adminDb, 'adminEmails', sanitizeDocId(emailDocId)));
+  const { adminAuth, adminDb } = getAdminServices();
+  const safeId = sanitizeDocId(emailDocId);
+  const primaryIds = PRIMARY_ADMIN_EMAILS.map((e) => toAdminEmailDocId(e));
+  if (primaryIds.includes(safeId)) {
+    throw new Error('ไม่สามารถลบสิทธิ์แอดมินหลักของระบบได้ค่ะ');
+  }
+  try {
+    await deleteDoc(doc(adminDb, 'adminEmails', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `adminEmails/${safeId}`, adminAuth);
+  }
 }
 
 export interface AnonStatsEventInput {

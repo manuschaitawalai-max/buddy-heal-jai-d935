@@ -92,6 +92,10 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
   const [adminList, setAdminList] = useState<AdminEmailRecord[]>([]);
   const [newAdminEmail, setNewAdminEmail] = useState('');
   const [adminBusy, setAdminBusy] = useState(false);
+  const [adminFeedback, setAdminFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   const isMobile = useMemo(() => isLikelyMobileBrowser(), []);
   const isInAppBrowser = useMemo(() => isEmbeddedInAppBrowser(), []);
@@ -111,10 +115,12 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
     setLoadingData(true);
     setErrorBanner(null);
     try {
-      const [snapshot, cfg, admins] = await Promise.all([
+      const [snapshot, cfg, adminsResult] = await Promise.all([
         fetchAllFirebaseBackofficeData(),
         loadPublicAnalyticsConfig(),
-        listAdminEmailsFromCloud().catch(() => [] as AdminEmailRecord[]),
+        listAdminEmailsFromCloud()
+          .then((list) => ({ ok: true as const, list }))
+          .catch((err) => ({ ok: false as const, err })),
       ]);
       const built = buildMasterAnalyticsFromFirebase(snapshot);
       setWorkbook(built);
@@ -122,7 +128,14 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
       if (cfg?.spreadsheetUrl) {
         setSheetInput(cfg.spreadsheetUrl);
       }
-      setAdminList(admins);
+      if (adminsResult.ok) {
+        setAdminList(adminsResult.list);
+      } else {
+        setAdminFeedback({
+          type: 'error',
+          text: formatAuthOrSheetsError(adminsResult.err, 'ไม่สามารถโหลดรายชื่อแอดมินได้'),
+        });
+      }
       setHasSheetsToken(Boolean(getWorkspaceSheetsAccessToken()));
     } catch (err) {
       const msg = formatAuthOrSheetsError(err, 'ไม่สามารถดึงข้อมูลจาก Firebase ได้');
@@ -233,13 +246,26 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
     if (raw.includes('auth/unauthorized-domain')) {
       return 'โดเมนนี้ยังไม่ได้รับอนุญาตให้ล็อกอิน Google กรุณาเปิดผ่านลิงก์แอปหลักของระบบค่ะ';
     }
+    if (raw.includes('access_denied')) {
+      return 'บัญชีนี้ยังไม่ได้รับอนุญาตสิทธิ์เชื่อมต่อ Google Sheets โดยตรง (หากเป็นแอดมินที่เพิ่งเพิ่ม ยังสามารถดูสถิติ ดาวน์โหลด CSV/TSV และจัดการแอดมินได้ทันที ส่วนการเขียน Google Sheets โดยตรงต้องให้เจ้าของโปรเจกต์เพิ่ม Gmail นี้ใน OAuth Test Users ก่อนค่ะ)';
+    }
     if (raw.includes('TOKEN_EXPIRED_OR_DENIED:')) {
       return raw.replace('TOKEN_EXPIRED_OR_DENIED:', 'สิทธิ์ Google Sheets หมดอายุหรือถูกปฏิเสธ: ');
     }
     if (raw.startsWith('{') && raw.includes('"operationType"')) {
       try {
-        const parsed = JSON.parse(raw) as { error?: string; path?: string };
-        return `ไม่สามารถอ่านข้อมูลฐานข้อมูล (${parsed.path || 'Firestore'}): ${parsed.error || 'สิทธิ์ไม่เพียงพอ'}`;
+        const parsed = JSON.parse(raw) as {
+          error?: string;
+          path?: string;
+          operationType?: string;
+        };
+        const actionLabel =
+          parsed.operationType === 'write' || parsed.operationType === 'create'
+            ? 'บันทึกข้อมูล'
+            : parsed.operationType === 'delete'
+              ? 'ลบข้อมูล'
+              : 'อ่านข้อมูล';
+        return `ไม่สามารถ${actionLabel} (${parsed.path || 'Firestore'}): ${parsed.error || 'สิทธิ์ไม่เพียงพอ'}`;
       } catch {
         // fallback below
       }
@@ -400,19 +426,89 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
     }
   };
 
-  const handleAddAdminEmail = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newAdminEmail.trim()) return;
+  const refreshAdminListOnly = async () => {
     setAdminBusy(true);
-    setErrorBanner(null);
+    setAdminFeedback(null);
     try {
-      await addAdminEmailToCloud(newAdminEmail);
-      setNewAdminEmail('');
       const admins = await listAdminEmailsFromCloud();
       setAdminList(admins);
-      onToast('✅', 'เพิ่ม Gmail แอดมินเรียบร้อยแล้ว สามารถเข้าลิงก์หลังบ้านได้ทันที');
+      onToast('🔄', `อัปเดตรายชื่อแอดมินแล้ว (${PRIMARY_ADMIN_EMAILS.length + admins.filter((a) => !(PRIMARY_ADMIN_EMAILS as readonly string[]).includes(a.email.toLowerCase())).length} บัญชี)`);
     } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : 'ไม่สามารถเพิ่มอีเมลแอดมินได้');
+      setAdminFeedback({
+        type: 'error',
+        text: formatAuthOrSheetsError(err, 'ไม่สามารถโหลดรายชื่อแอดมินได้'),
+      });
+    } finally {
+      setAdminBusy(false);
+    }
+  };
+
+  const handleAddAdminEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const rawTokens = newAdminEmail
+      .split(/[\s,;]+/)
+      .map((item) => item.trim().toLowerCase())
+      .filter(Boolean);
+    const uniqueEmails = Array.from(new Set(rawTokens));
+    if (uniqueEmails.length === 0) {
+      setAdminFeedback({
+        type: 'error',
+        text: 'กรุณากรอกอีเมล Gmail ที่ต้องการเพิ่มเป็นแอดมินก่อนค่ะ',
+      });
+      return;
+    }
+
+    setAdminBusy(true);
+    setErrorBanner(null);
+    setAdminFeedback(null);
+    const addedRecords: AdminEmailRecord[] = [];
+    const failedMessages: string[] = [];
+
+    try {
+      for (const candidate of uniqueEmails) {
+        try {
+          const saved = await addAdminEmailToCloud(candidate);
+          addedRecords.push(saved);
+        } catch (err) {
+          failedMessages.push(
+            `${candidate}: ${formatAuthOrSheetsError(err, 'ไม่สามารถเพิ่มอีเมลนี้ได้')}`
+          );
+        }
+      }
+
+      if (addedRecords.length > 0) {
+        try {
+          const refreshed = await listAdminEmailsFromCloud();
+          setAdminList(refreshed);
+        } catch {
+          setAdminList((prev) => {
+            const byId = new Map(prev.map((p) => [p.id, p]));
+            addedRecords.forEach((rec) => byId.set(rec.id, rec));
+            return Array.from(byId.values()).sort((a, b) => a.email.localeCompare(b.email));
+          });
+        }
+      }
+
+      if (addedRecords.length > 0 && failedMessages.length === 0) {
+        setNewAdminEmail('');
+        const emailListText = addedRecords.map((r) => r.email).join(', ');
+        setAdminFeedback({
+          type: 'success',
+          text: `บันทึกสิทธิ์แอดมินให้ ${emailListText} ลง Firebase เรียบร้อยแล้ว สามารถส่งลิงก์หลังบ้านให้เข้าสู่ระบบด้วย Gmail ได้ทันที`,
+        });
+        onToast('✅', `เพิ่มแอดมิน ${emailListText} เรียบร้อยแล้ว`);
+      } else if (addedRecords.length > 0 && failedMessages.length > 0) {
+        setNewAdminEmail('');
+        setAdminFeedback({
+          type: 'error',
+          text: `เพิ่มสำเร็จ ${addedRecords.length} บัญชี (${addedRecords.map((r) => r.email).join(', ')}) แต่ไม่สำเร็จ: ${failedMessages.join(' | ')}`,
+        });
+      } else {
+        setAdminFeedback({
+          type: 'error',
+          text: failedMessages.join(' | ') || 'ไม่สามารถเพิ่มอีเมลแอดมินได้',
+        });
+      }
     } finally {
       setAdminBusy(false);
     }
@@ -421,13 +517,21 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
   const handleRemoveAdmin = async (record: AdminEmailRecord) => {
     setAdminBusy(true);
     setErrorBanner(null);
+    setAdminFeedback(null);
     try {
       await removeAdminEmailFromCloud(record.id);
       const admins = await listAdminEmailsFromCloud();
       setAdminList(admins);
+      setAdminFeedback({
+        type: 'success',
+        text: `นำสิทธิ์แอดมินของ ${record.email} ออกจากระบบ Firebase เรียบร้อยแล้ว`,
+      });
       onToast('🗑️', `นำสิทธิ์แอดมินของ ${record.email} ออกแล้ว`);
     } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : 'ไม่สามารถลบสิทธิ์แอดมินได้');
+      setAdminFeedback({
+        type: 'error',
+        text: formatAuthOrSheetsError(err, 'ไม่สามารถลบสิทธิ์แอดมินได้'),
+      });
     } finally {
       setAdminBusy(false);
     }
@@ -1044,6 +1148,155 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                 </section>
               )}
 
+            {/* Admin Allowlist Management (Prominent & Live Firestore-Backed) */}
+            <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-0.5 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm sm:text-base font-bold text-slate-900">
+                      จัดการสิทธิ์แอดมิน (เพิ่ม / ลบ Gmail ผู้ดูแลระบบหลังบ้าน)
+                    </h3>
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-semibold tabular-nums">
+                      ทั้งหมด{' '}
+                      {PRIMARY_ADMIN_EMAILS.length +
+                        adminList.filter(
+                          (adm) =>
+                            !(PRIMARY_ADMIN_EMAILS as readonly string[]).includes(
+                              adm.email.toLowerCase()
+                            )
+                        ).length}{' '}
+                      บัญชี
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    เพิ่ม Gmail ที่ต้องการให้เข้าใช้งานระบบหลังบ้านนี้ได้จริงทันที (รองรับพิมพ์ทีละอีเมล หรือวางหลายอีเมลคั่นด้วยลูกน้ำ)
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={adminBusy}
+                  onClick={() => void refreshAdminListOnly()}
+                  className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-medium whitespace-nowrap transition disabled:opacity-50 cursor-pointer shrink-0"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${adminBusy ? 'animate-spin' : ''}`} />
+                  <span>รีเฟรชรายชื่อ</span>
+                </button>
+              </div>
+
+              <form onSubmit={(e) => void handleAddAdminEmail(e)} className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  inputMode="email"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  required
+                  value={newAdminEmail}
+                  onChange={(e) => setNewAdminEmail(e.target.value)}
+                  placeholder="กรอก Gmail แอดมิน เช่น friend@gmail.com"
+                  className="w-full sm:flex-1 min-w-0 min-h-[44px] rounded-lg border border-slate-300 px-3.5 py-2 text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-400 focus:border-emerald-400"
+                />
+                <button
+                  type="submit"
+                  disabled={adminBusy || !newAdminEmail.trim()}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold whitespace-nowrap transition disabled:opacity-50 cursor-pointer shadow-xs"
+                >
+                  <UserPlus className="w-4 h-4 shrink-0" />
+                  <span>{adminBusy ? 'กำลังบันทึก...' : 'เพิ่มแอดมินทันที'}</span>
+                </button>
+              </form>
+
+              {adminFeedback && (
+                <div
+                  className={`rounded-xl border px-3.5 py-3 text-xs leading-relaxed flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+                    adminFeedback.type === 'success'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                      : 'bg-rose-50 border-rose-200 text-rose-900'
+                  }`}
+                >
+                  <div className="flex items-start gap-2 min-w-0">
+                    {adminFeedback.type === 'success' ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    ) : (
+                      <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    )}
+                    <span className="break-words">{adminFeedback.text}</span>
+                  </div>
+                  {adminFeedback.type === 'success' && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await copyToClipboardSafe(standaloneAdminUrl);
+                        onToast('📋', 'คัดลอกลิงก์หลังบ้านแล้ว ส่งให้แอดมินคนใหม่เปิดล็อกอินได้เลย');
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold whitespace-nowrap transition cursor-pointer shrink-0"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>คัดลอกลิงก์ส่งให้แอดมิน</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Primary + Additional Admins List */}
+              <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
+                {PRIMARY_ADMIN_EMAILS.map((email) => (
+                  <div
+                    key={email}
+                    className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs bg-slate-50/70"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold text-slate-900 truncate">{email}</p>
+                      <p className="text-slate-500">แอดมินหลักของระบบ (สิทธิ์ถาวร)</p>
+                    </div>
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-200/80 text-slate-700 text-[11px] font-semibold whitespace-nowrap shrink-0">
+                      <Lock className="w-3 h-3" />
+                      <span>แอดมินหลัก</span>
+                    </span>
+                  </div>
+                ))}
+
+                {adminList
+                  .filter(
+                    (adm) =>
+                      !(PRIMARY_ADMIN_EMAILS as readonly string[]).includes(adm.email.toLowerCase())
+                  )
+                  .map((adm) => (
+                    <div
+                      key={adm.id}
+                      className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs bg-white"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-semibold text-slate-900 truncate">{adm.email}</p>
+                        <p className="text-slate-500 truncate">
+                          เพิ่มโดย: {adm.addedBy || '-'}
+                          {adm.createdAtMs > 0 ? ` • ${formatThaiDateTime(adm.createdAtMs)}` : ''}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={adminBusy}
+                        onClick={() => void handleRemoveAdmin(adm)}
+                        className="inline-flex items-center gap-1 min-h-[34px] px-2.5 py-1.5 rounded-md border border-slate-200 hover:border-rose-200 hover:bg-rose-50 text-slate-600 hover:text-rose-700 text-xs font-medium whitespace-nowrap transition cursor-pointer shrink-0 disabled:opacity-50"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>ลบสิทธิ์</span>
+                      </button>
+                    </div>
+                  ))}
+
+                {adminList.filter(
+                  (adm) =>
+                    !(PRIMARY_ADMIN_EMAILS as readonly string[]).includes(adm.email.toLowerCase())
+                ).length === 0 && (
+                  <div className="px-3.5 py-3 text-xs text-slate-400 text-center bg-white">
+                    ยังไม่มีแอดมินเพิ่มเติม — กรอก Gmail ด้านบนแล้วกด &ldquo;เพิ่มแอดมินทันที&rdquo; ได้เลย
+                  </div>
+                )}
+              </div>
+            </section>
+
             {/* 7-Tab Interactive Data Table */}
             <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
               <div className="border-b border-slate-200 p-4 space-y-3">
@@ -1181,86 +1434,6 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                   </table>
                 </div>
               ) : null}
-            </section>
-
-            {/* Admin Allowlist Management */}
-            <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">
-                    จัดการสิทธิ์แอดมิน (เพิ่ม / ลบ Gmail ผู้ดูแลระบบหลังบ้าน)
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    เพิ่ม Gmail ที่ต้องการให้เปิดลิงก์หลังบ้าน ({standaloneAdminUrl}) เพื่อดูสถิติ สร้าง และอัปเดต Google Sheets ได้หลายคนพร้อมกัน
-                  </p>
-                </div>
-              </div>
-
-              <form onSubmit={(e) => void handleAddAdminEmail(e)} className="flex flex-col sm:flex-row gap-2">
-                <input
-                  type="email"
-                  required
-                  value={newAdminEmail}
-                  onChange={(e) => setNewAdminEmail(e.target.value)}
-                  placeholder="กรอก Gmail แอดมินที่ต้องการเพิ่ม เช่น researcher@gmail.com"
-                  className="w-full sm:flex-1 min-w-0 min-h-[42px] rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-300"
-                />
-                <button
-                  type="submit"
-                  disabled={adminBusy}
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold whitespace-nowrap transition disabled:opacity-50 cursor-pointer"
-                >
-                  <UserPlus className="w-3.5 h-3.5" />
-                  <span>เพิ่มแอดมิน</span>
-                </button>
-              </form>
-
-              {/* Primary + Additional Admins List */}
-              <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
-                {PRIMARY_ADMIN_EMAILS.map((email) => (
-                  <div
-                    key={email}
-                    className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs bg-slate-50/70"
-                  >
-                    <div className="min-w-0">
-                      <p className="font-semibold text-slate-900 truncate">{email}</p>
-                      <p className="text-slate-500">แอดมินหลักของระบบ (สิทธิ์ถาวร)</p>
-                    </div>
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-200/80 text-slate-700 text-[11px] font-semibold whitespace-nowrap">
-                      <Lock className="w-3 h-3" />
-                      <span>แอดมินหลัก</span>
-                    </span>
-                  </div>
-                ))}
-
-                {adminList
-                  .filter(
-                    (adm) =>
-                      !(PRIMARY_ADMIN_EMAILS as readonly string[]).includes(adm.email.toLowerCase())
-                  )
-                  .map((adm) => (
-                    <div
-                      key={adm.id}
-                      className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs bg-white"
-                    >
-                      <div className="min-w-0">
-                        <p className="font-medium text-slate-900 truncate">{adm.email}</p>
-                        <p className="text-slate-500 truncate">
-                          เพิ่มโดย: {adm.addedBy || '-'}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={adminBusy}
-                        onClick={() => void handleRemoveAdmin(adm)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 hover:border-rose-200 hover:bg-rose-50 text-slate-600 hover:text-rose-700 text-xs font-medium whitespace-nowrap transition cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>ลบสิทธิ์</span>
-                      </button>
-                    </div>
-                  ))}
-              </div>
             </section>
           </>
         )}
