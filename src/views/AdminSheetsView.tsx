@@ -9,8 +9,10 @@ import {
   Download,
   ExternalLink,
   FileSpreadsheet,
+  Globe,
   HeartPulse,
   Link2,
+  Lock,
   LogOut,
   RefreshCw,
   Search,
@@ -28,6 +30,7 @@ import {
   clearWorkspaceSheetsAccessToken,
   fetchAllFirebaseBackofficeData,
   getWorkspaceSheetsAccessToken,
+  isAdminSignInInProgress,
   listAdminEmailsFromCloud,
   loadPublicAnalyticsConfig,
   PRIMARY_ADMIN_EMAILS,
@@ -77,13 +80,18 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
   const [config, setConfig] = useState<PublicAnalyticsConfig | null>(null);
   const [sheetInput, setSheetInput] = useState('');
   const [newSheetTitle, setNewSheetTitle] = useState(
-    'Buddy Heal Jai - สถิติงานวิจัยและผู้ใช้งานทั้งหมด'
+    'Buddy Heal Jai - สถิติบัญชีผู้ใช้งานทั้งหมด (Live Firebase)'
   );
   const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
 
   const [adminList, setAdminList] = useState<AdminEmailRecord[]>([]);
   const [newAdminEmail, setNewAdminEmail] = useState('');
   const [adminBusy, setAdminBusy] = useState(false);
+
+  const standaloneAdminUrl = useMemo(() => {
+    if (typeof window === 'undefined') return '/admin';
+    return `${window.location.origin}/admin`;
+  }, []);
 
   const refreshAllData = useCallback(async () => {
     setLoadingData(true);
@@ -103,8 +111,8 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
       setAdminList(admins);
       setHasSheetsToken(Boolean(getWorkspaceSheetsAccessToken()));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'ไม่สามารถดึงข้อมูลจาก Firebase ได้';
-      setErrorBanner(msg);
+      const msg = formatAuthOrSheetsError(err, 'ไม่สามารถดึงข้อมูลจาก Firebase ได้');
+      if (msg) setErrorBanner(msg);
     } finally {
       setLoadingData(false);
     }
@@ -114,6 +122,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
     let active = true;
     const unsub = subscribeAdminAuth((user) => {
       if (!active) return;
+      if (isAdminSignInInProgress()) return;
       setAuthUser(user);
       setHasSheetsToken(Boolean(getWorkspaceSheetsAccessToken()));
       if (!user) {
@@ -140,15 +149,26 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
 
   function formatAuthOrSheetsError(err: unknown, defaultMsg: string): string {
     const raw = err instanceof Error ? err.message : String(err || '');
-    if (raw.includes('popup-closed-by-user')) return '';
+    if (raw.includes('popup-closed-by-user') || raw.includes('cancelled-popup-request')) return '';
     if (raw.includes('auth/argument-error')) {
       return 'ระบบกำลังรีเฟรชการเชื่อมต่อสิทธิ์ กรุณากดปุ่มอีกครั้งค่ะ';
     }
     if (raw.includes('auth/popup-blocked')) {
       return 'เบราว์เซอร์บล็อกหน้าต่างป๊อปอัป กรุณาเปิดอนุญาตป๊อปอัปบนแถบที่อยู่เว็บแล้วลองใหม่อีกครั้งค่ะ';
     }
+    if (raw.includes('auth/unauthorized-domain')) {
+      return 'โดเมนนี้ยังไม่ได้รับอนุญาตให้ล็อกอิน Google กรุณาเปิดผ่านลิงก์แอปหลักของระบบค่ะ';
+    }
     if (raw.includes('TOKEN_EXPIRED_OR_DENIED:')) {
       return raw.replace('TOKEN_EXPIRED_OR_DENIED:', 'สิทธิ์ Google Sheets หมดอายุหรือถูกปฏิเสธ: ');
+    }
+    if (raw.startsWith('{') && raw.includes('"operationType"')) {
+      try {
+        const parsed = JSON.parse(raw) as { error?: string; path?: string };
+        return `ไม่สามารถอ่านข้อมูลฐานข้อมูล (${parsed.path || 'Firestore'}): ${parsed.error || 'สิทธิ์ไม่เพียงพอ'}`;
+      } catch {
+        // fallback below
+      }
     }
     return raw || defaultMsg;
   }
@@ -157,14 +177,17 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
     setErrorBanner(null);
     try {
       const res = await signInAdminWithGoogle();
+      setAuthUser(res.user);
       setHasSheetsToken(res.hasSheetsAccess);
       const ok = await checkIsAuthorizedAdmin(res.user);
       setIsAuthorized(ok);
+      setAuthChecking(false);
       if (ok) {
         await refreshAllData();
-        onToast('✅', 'เข้าสู่ระบบผู้ดูแลสำเร็จ ดึงข้อมูลจาก Firebase แล้ว');
+        onToast('✅', 'เข้าสู่ระบบหลังบ้านสำเร็จ ดึงข้อมูลสดจาก Firebase แล้ว');
       }
     } catch (err) {
+      setAuthChecking(false);
       const formatted = formatAuthOrSheetsError(err, 'ไม่สามารถเข้าสู่ระบบ Google ได้');
       if (formatted) setErrorBanner(formatted);
     }
@@ -188,7 +211,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
     setHasSheetsToken(false);
     setIsAuthorized(false);
     setWorkbook(null);
-    onToast('👋', 'ออกจากระบบผู้ดูแลเรียบร้อยแล้ว');
+    onToast('👋', 'ออกจากระบบหลังบ้านเรียบร้อยแล้ว');
   };
 
   const ensureValidSheetsToken = async (): Promise<string> => {
@@ -209,7 +232,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
     try {
       let token = await ensureValidSheetsToken();
 
-      // Pull freshest Firebase data right before writing to Google Sheets
+      // Always pull freshest Firebase data right before writing to Google Sheets
       const freshSnapshot = await fetchAllFirebaseBackofficeData();
       const freshWorkbook = buildMasterAnalyticsFromFirebase(freshSnapshot);
       setWorkbook(freshWorkbook);
@@ -230,7 +253,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
           setSheetInput(created.spreadsheetUrl);
           const refreshedCfg = await loadPublicAnalyticsConfig();
           setConfig(refreshedCfg);
-          onToast('🎉', 'สร้าง Google Sheets ใหม่และส่งข้อมูลทั้ง 7 แท็บเรียบร้อยแล้ว!');
+          onToast('🎉', 'สร้าง Google Sheets ใหม่และส่งข้อมูลบัญชีที่ล็อกอินครบทั้ง 7 แท็บแล้ว!');
         } else {
           const updated = await updateExistingAnalyticsSpreadsheet(
             token,
@@ -246,7 +269,10 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
           setSheetInput(updated.spreadsheetUrl);
           const refreshedCfg = await loadPublicAnalyticsConfig();
           setConfig(refreshedCfg);
-          onToast('🔄', `อัปเดตข้อมูลล่าสุดเข้า Google Sheets สำเร็จ (${updated.updatedCells} ช่อง)!`);
+          onToast(
+            '🔄',
+            `อัปเดตสถิติล่าสุดเข้า Google Sheets สำเร็จ (${updated.updatedCells.toLocaleString()} ช่อง)!`
+          );
         }
       };
 
@@ -274,7 +300,9 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
   const handleLinkManualSheet = async () => {
     const id = parseSpreadsheetIdFromInput(sheetInput);
     if (!id) {
-      setErrorBanner('กรุณาวางลิงก์ Google Sheets (https://docs.google.com/spreadsheets/d/...) หรือ Spreadsheet ID ที่ถูกต้องค่ะ');
+      setErrorBanner(
+        'กรุณาวางลิงก์ Google Sheets (https://docs.google.com/spreadsheets/d/...) หรือ Spreadsheet ID ที่ถูกต้องค่ะ'
+      );
       return;
     }
     setErrorBanner(null);
@@ -289,7 +317,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
       const updatedCfg = await loadPublicAnalyticsConfig();
       setConfig(updatedCfg);
       setSheetInput(url);
-      onToast('🔗', 'ผูกลิงก์ Google Sheets เรียบร้อยแล้ว กด "อัปเดตข้อมูลเข้า Google Sheets" ได้ทันที');
+      onToast('🔗', 'ผูกลิงก์ Google Sheets เรียบร้อยแล้ว กดอัปเดตสถิติเข้าชีทได้ทันที');
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'ไม่สามารถบันทึกลิงก์ได้');
     }
@@ -305,9 +333,9 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
       setNewAdminEmail('');
       const admins = await listAdminEmailsFromCloud();
       setAdminList(admins);
-      onToast('✅', 'เพิ่มอีเมลผู้ดูแลระบบเรียบร้อยแล้ว');
+      onToast('✅', 'เพิ่ม Gmail แอดมินเรียบร้อยแล้ว สามารถเข้าลิงก์หลังบ้านได้ทันที');
     } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : 'ไม่สามารถเพิ่มอีเมลผู้ดูแลได้');
+      setErrorBanner(err instanceof Error ? err.message : 'ไม่สามารถเพิ่มอีเมลแอดมินได้');
     } finally {
       setAdminBusy(false);
     }
@@ -320,9 +348,9 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
       await removeAdminEmailFromCloud(record.id);
       const admins = await listAdminEmailsFromCloud();
       setAdminList(admins);
-      onToast('🗑️', `นำสิทธิ์ผู้ดูแลของ ${record.email} ออกแล้ว`);
+      onToast('🗑️', `นำสิทธิ์แอดมินของ ${record.email} ออกแล้ว`);
     } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : 'ไม่สามารถลบสิทธิ์ผู้ดูแลได้');
+      setErrorBanner(err instanceof Error ? err.message : 'ไม่สามารถลบสิทธิ์แอดมินได้');
     } finally {
       setAdminBusy(false);
     }
@@ -356,10 +384,10 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
             </div>
             <div className="min-w-0">
               <h1 className="text-sm sm:text-base font-bold text-slate-900 truncate">
-                Buddy Heal Jai • ระบบ Google Sheets สถิติงานวิจัย (7 แท็บละเอียด)
+                Buddy Heal Jai • ระบบหลังบ้าน &amp; Google Sheets
               </h1>
               <p className="text-xs text-slate-500 truncate">
-                ดึงสถิติสดจาก Firebase Firestore และสร้าง / ซิงค์เข้า Google Sheets โดยตรง
+                ดึงสถิติสดจาก Firebase เฉพาะบัญชีที่ล็อกอินด้วยอีเมล/Gmail เท่านั้น (ไม่รวม Guest)
               </p>
             </div>
           </div>
@@ -367,8 +395,20 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
+              onClick={async () => {
+                await copyToClipboardSafe(standaloneAdminUrl);
+                onToast('📋', 'คัดลอกลิงก์ระบบหลังบ้าน (/admin) เรียบร้อยแล้ว');
+              }}
+              className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-medium whitespace-nowrap transition cursor-pointer"
+              title="คัดลอกลิงก์ระบบหลังบ้านแยก"
+            >
+              <Copy className="w-3.5 h-3.5" />
+              <span>คัดลอกลิงก์ /admin</span>
+            </button>
+            <button
+              type="button"
               onClick={onExitAdmin}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium whitespace-nowrap transition"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium whitespace-nowrap transition cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>กลับหน้าเว็บหลัก</span>
@@ -377,7 +417,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
               <button
                 type="button"
                 onClick={() => void handleAdminSignOut()}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 text-slate-700 hover:text-rose-700 text-xs font-medium whitespace-nowrap transition"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 text-slate-700 hover:text-rose-700 text-xs font-medium whitespace-nowrap transition cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 <span>ออกจากระบบ</span>
@@ -389,7 +429,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
         {errorBanner && (
-          <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 flex items-start gap-2.5">
+          <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 flex items-start gap-2.5">
             <ShieldAlert className="w-4 h-4 mt-0.5 shrink-0 text-rose-600" />
             <div className="flex-1 text-xs sm:text-sm leading-relaxed">{errorBanner}</div>
           </div>
@@ -399,40 +439,41 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
         {authChecking ? (
           <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-3">
             <RefreshCw className="w-6 h-6 text-slate-400 animate-spin mx-auto" />
-            <p className="text-sm text-slate-600">กำลังตรวจสอบสิทธิ์ผู้ดูแลระบบ...</p>
+            <p className="text-sm text-slate-600">กำลังตรวจสอบสิทธิ์แอดมิน...</p>
           </div>
         ) : !authUser ? (
           /* Unauthenticated Admin Login Card */
           <div className="max-w-lg mx-auto bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-5 mt-6 shadow-sm">
             <div className="space-y-2 text-center">
-              <div className="w-14 h-14 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center mx-auto text-emerald-700 shadow-2xs">
+              <div className="w-14 h-14 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center mx-auto text-emerald-700">
                 <FileSpreadsheet className="w-8 h-8" />
               </div>
               <h2 className="text-lg sm:text-xl font-bold text-slate-900">
-                ระบบจัดการและสร้าง Google Sheets สถิติ
+                เข้าสู่ระบบหลังบ้าน Buddy Heal Jai
               </h2>
               <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                เข้าสู่ระบบด้วยบัญชี Google ของท่าน เพื่อเปิดปุ่มสร้าง Google Sheets (7 แท็บข้อมูล) ดึงข้อมูลตรงจาก Firebase เข้า Google Drive ของคุณทันที
+                ล็อกอินด้วยบัญชี Gmail แอดมิน เพื่อดูสถิติบัญชีที่สมัครใช้งานจริงจาก Firebase สร้าง/อัปเดต Google Sheets ครบทั้ง 7 แท็บ และจัดการรายชื่อแอดมิน
               </p>
             </div>
 
-            <div className="p-4 bg-emerald-50/80 border border-emerald-200 rounded-xl text-xs text-emerald-900 space-y-1.5">
-              <p className="font-bold flex items-center gap-1.5 text-emerald-800">
-                <span>📊 ข้อมูลที่จะสร้างใน Google Sheets 7 แท็บ:</span>
+            <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 space-y-1.5">
+              <p className="font-bold text-slate-900">
+                ข้อมูลที่จะถูกดึงเข้า Google Sheets (เฉพาะบัญชีที่ล็อกอินเท่านั้น):
               </p>
-              <ul className="list-disc list-inside space-y-0.5 text-slate-700 pl-1">
-                <li>สถิติภาพรวมผู้ใช้งาน (Gmail, @bcn.ac.th, จำนวนคน, อัตราส่วน)</li>
-                <li>รายชื่อบัญชี และวันเวลายินยอม PDPA</li>
-                <li>ผลคะแนน Pre-test &amp; Post-test พร้อมผลต่าง (Delta)</li>
-                <li>ประวัติเช็กอินอารมณ์ ระดับความสดใส และโน้ต</li>
-                <li>สถิติเกมผ่อนคลาย, Mind Quest, 21-Day Challenge และอุปกรณ์ที่ใช้</li>
+              <ul className="list-disc list-inside space-y-1 text-slate-600 pl-1">
+                <li>Username + Gmail / อีเมลที่สมัคร, PDPA, อุปกรณ์, พลังใจ และวิธีผ่อนคลาย</li>
+                <li>ผลประเมินครบชุดพร้อมคำตอบรายข้อ (T-PSS-10 Pre/Post 10 ข้อ, แบบประเมิน 2, 3, วิจัย 5 ข้อ)</li>
+                <li>ประวัติเช็กอินอารมณ์รายครั้ง ความสดใส แท็กสถานการณ์ และบันทึกเพิ่มเติม</li>
+                <li>Mind Quest 6 เกม, รอบหายใจพุท-โธ, 21-Day Challenge, เควสรายสัปดาห์ และใบรับรอง</li>
+                <li>แบบประเมินการใช้งานจริง (UAT) และคำขอปรึกษา/ส่งต่อรายบุคคล</li>
               </ul>
             </div>
 
+            {/* Official-style Sign in with Google button */}
             <button
               type="button"
               onClick={() => void handleGoogleAdminSignIn()}
-              className="w-full min-h-[50px] px-4 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs sm:text-sm transition flex items-center justify-center gap-3 shadow-sm hover:shadow active:scale-[0.99] cursor-pointer"
+              className="w-full min-h-[50px] px-4 py-3 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 font-semibold text-sm transition flex items-center justify-center gap-3 shadow-xs hover:shadow-sm active:scale-[0.99] cursor-pointer"
             >
               <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true" className="shrink-0">
                 <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
@@ -440,11 +481,17 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                 <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
                 <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
               </svg>
-              <span>เข้าสู่ระบบ Google เพื่อเปิดปุ่มสร้าง Google Sheets</span>
+              <span>Sign in with Google (แอดมิน)</span>
             </button>
 
-            <div className="border-t border-slate-100 pt-3 text-xs text-slate-500 text-center">
-              ผู้ดูแลหลัก: <strong className="text-slate-700">manuschaitawalai@gmail.com</strong>
+            <div className="border-t border-slate-100 pt-3 text-xs text-slate-500 text-center space-y-1">
+              <p>
+                แอดมินหลัก:{' '}
+                <strong className="text-slate-700">{PRIMARY_ADMIN_EMAILS.join(', ')}</strong>
+              </p>
+              <p className="text-[11px] text-slate-400">
+                ลิงก์ระบบหลังบ้านแยก: <span className="font-mono">{standaloneAdminUrl}</span>
+              </p>
             </div>
           </div>
         ) : !isAuthorized ? (
@@ -454,11 +501,14 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
               <ShieldAlert className="w-6 h-6 text-rose-600 shrink-0 mt-0.5" />
               <div className="space-y-1.5">
                 <h2 className="text-base font-bold text-slate-900">
-                  บัญชีนี้ยังไม่อยู่ในรายชื่อผู้มีสิทธิ์เข้าถึง Google Sheets
+                  บัญชีนี้ยังไม่มีสิทธิ์เข้าใช้งานระบบหลังบ้าน
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                  คุณกำลังเข้าสู่ระบบด้วยอีเมล <strong className="text-slate-900">{authUser.email || 'ไม่ระบุ'}</strong>
-                  {!authUser.emailVerified ? ' (ยังไม่ได้ยืนยันอีเมล)' : ' ซึ่งยังไม่อยู่ในรายชื่อผู้ดูแลระบบ'}
+                  คุณกำลังเข้าสู่ระบบด้วยอีเมล{' '}
+                  <strong className="text-slate-900">{authUser.email || 'ไม่ระบุ'}</strong>
+                  {!authUser.emailVerified
+                    ? ' (ยังไม่ได้ยืนยันอีเมล)'
+                    : ' ซึ่งยังไม่อยู่ในรายชื่อแอดมิน กรุณาให้แอดมินหลักเพิ่มอีเมลนี้ในระบบหลังบ้านก่อนค่ะ'}
                 </p>
               </div>
             </div>
@@ -466,37 +516,73 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
               <button
                 type="button"
                 onClick={() => void handleGoogleAdminSignIn()}
-                className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium whitespace-nowrap transition"
+                className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium whitespace-nowrap transition cursor-pointer"
               >
-                เปลี่ยนบัญชี Google ผู้ดูแล
+                เปลี่ยนบัญชี Google แอดมิน
               </button>
               <button
                 type="button"
                 onClick={onExitAdmin}
-                className="px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium whitespace-nowrap transition"
+                className="px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium whitespace-nowrap transition cursor-pointer"
               >
                 กลับหน้าเว็บหลัก
               </button>
             </div>
           </div>
         ) : (
-          /* Authorized Admin Dashboard */
+          /* Authorized Admin Backoffice Dashboard */
           <>
+            {/* Standalone Backoffice URL Bar */}
+            <section className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-sky-50 border border-sky-200 text-sky-700 flex items-center justify-center shrink-0">
+                  <Globe className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-slate-800">
+                    ลิงก์ระบบหลังบ้านแยก (Admin Portal URL)
+                  </p>
+                  <p className="text-xs font-mono text-slate-500 truncate">{standaloneAdminUrl}</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 text-xs">
+                <span className="hidden sm:inline text-slate-500">
+                  เข้าใช้งานในชื่อ: <strong className="text-slate-800">{authUser.email}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await copyToClipboardSafe(standaloneAdminUrl);
+                    onToast('📋', 'คัดลอกลิงก์ระบบหลังบ้านส่งให้แอดมินท่านอื่นได้ทันที');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-medium text-xs transition cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>คัดลอกลิงก์หลังบ้าน</span>
+                </button>
+              </div>
+            </section>
+
             {/* Hero Action Banner: Dedicated Google Sheets Creation & Sync */}
             <section className="bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 text-white rounded-2xl p-6 sm:p-7 shadow-lg space-y-5 border border-slate-700">
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                 <div className="space-y-1.5">
-                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-xs font-semibold">
-                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                    เชื่อมต่อฐานข้อมูล Firebase สำเร็จ • ดึงข้อมูลสร้าง Google Sheets ได้ทันที
+                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-xs font-semibold">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                    ดึงข้อมูลสดจาก Firebase • เฉพาะผู้ที่ล็อกอินด้วยอีเมล/Gmail เท่านั้น
                   </div>
                   <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white flex items-center gap-2">
                     <FileSpreadsheet className="w-6 h-6 text-emerald-400 shrink-0" />
-                    <span>ระบบสร้างและอัปเดต Google Sheets สถิติ 7 แท็บ</span>
+                    <span>สร้างและอัปเดต Google Sheets สถิติครบ 7 แท็บ</span>
                   </h2>
                   <p className="text-xs sm:text-sm text-slate-300 max-w-2xl leading-relaxed">
-                    สร้างไฟล์ Google Sheets ลงใน Google Drive ของคุณโดยตรง ดึงสถิติสดจาก Firebase ทั้งหมด: บัญชีผู้ใช้, Gmail, PDPA, คะแนน Pre/Post-test + ผลต่าง, อารมณ์, ความสดใส, และอุปกรณ์ที่ใช้
+                    สร้างไฟล์ลง Google Drive โดยตรง หรือกดอัปเดตสถิติล่าสุดเข้าไฟล์เดิม ครบทุกบัญชีที่ล็อกอิน: Username + Gmail, PDPA, แบบประเมินทุกชุดพร้อมคำตอบรายข้อ, อารมณ์, Mind Quest 6 เกม, 21-Day Challenge, UAT และคำขอส่งต่อ
                   </p>
+                  {workbook && (
+                    <p className="text-[11px] text-slate-400">
+                      ดึงข้อมูลจาก Firebase ล่าสุดเมื่อ: {formatThaiDateTime(workbook.generatedAt)}
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -504,7 +590,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                     type="button"
                     disabled={loadingData || syncingSheets}
                     onClick={() => void refreshAllData()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-600 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold whitespace-nowrap transition disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-600 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold whitespace-nowrap transition disabled:opacity-50 cursor-pointer"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin' : ''}`} />
                     <span>รีเฟรชข้อมูล Firebase</span>
@@ -515,7 +601,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                       type="button"
                       disabled={syncingSheets}
                       onClick={() => void handleAuthorizeSheets()}
-                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-sky-400 bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold whitespace-nowrap transition shadow-sm"
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-sky-400 bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold whitespace-nowrap transition shadow-sm cursor-pointer"
                     >
                       <CheckCircle2 className="w-4 h-4" />
                       <span>เชื่อมต่อสิทธิ์ Google Sheets</span>
@@ -534,17 +620,17 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                 {/* Card 1: Create New Google Sheet */}
                 <div className="bg-slate-800/95 border-2 border-emerald-500/40 rounded-xl p-5 flex flex-col justify-between gap-3 shadow-sm hover:border-emerald-400 transition">
                   <div className="space-y-2">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
                         <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
-                        สร้างไฟล์ใหม่ (1-Click)
+                        สร้าง Google Sheets ใหม่
                       </span>
                       <span className="text-[11px] bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 px-2 py-0.5 rounded-md font-medium">
-                        7 แท็บข้อมูลครบถ้วน
+                        7 แท็บละเอียดครบชุด
                       </span>
                     </div>
                     <p className="text-xs text-slate-300">
-                      ตั้งชื่อไฟล์แล้วกดปุ่มสีเขียวด้านล่าง ระบบจะสร้างไฟล์ Google Sheets ใน Drive ของท่านทันที
+                      ตั้งชื่อไฟล์แล้วกดปุ่มด้านล่าง ระบบจะสร้าง Google Sheets ใน Google Drive ของคุณพร้อมผูกเป็นไฟล์หลักให้อัตโนมัติ
                     </p>
                     <input
                       type="text"
@@ -564,23 +650,27 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                       }
                       setConfirmAction({
                         type: 'create',
-                        title: newSheetTitle.trim() || 'Buddy Heal Jai - สถิติงานวิจัยและผู้ใช้งานทั้งหมด',
+                        title:
+                          newSheetTitle.trim() ||
+                          'Buddy Heal Jai - สถิติบัญชีผู้ใช้งานทั้งหมด (Live Firebase)',
                       });
                     }}
                     className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-gradient-to-r from-emerald-500 via-emerald-600 to-teal-600 hover:from-emerald-600 hover:via-emerald-700 hover:to-teal-700 text-white font-bold text-xs sm:text-sm shadow-md hover:shadow-lg transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 active:scale-[0.99]"
                   >
                     <FileSpreadsheet className="w-5 h-5 shrink-0" />
-                    <span>{syncingSheets ? 'กำลังเขียนข้อมูลลงชีท...' : '🟢 กดสร้าง Google Sheets ใหม่ทันที'}</span>
+                    <span>
+                      {syncingSheets ? 'กำลังเขียนข้อมูลลงชีท...' : 'สร้าง Google Sheets ใหม่ทันที'}
+                    </span>
                   </button>
                 </div>
 
                 {/* Card 2: Existing Google Sheet Link & Sync */}
                 <div className="bg-slate-800/95 border border-slate-700 rounded-xl p-5 flex flex-col justify-between gap-3">
                   <div className="space-y-2">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold text-sky-400 uppercase tracking-wider flex items-center gap-1.5">
                         <RefreshCw className="w-4 h-4 text-sky-400" />
-                        อัปเดตไฟล์ Google Sheets เดิม
+                        อัปเดตสถิติเข้า Google Sheets เดิม
                       </span>
                       {config?.spreadsheetUrl && (
                         <a
@@ -596,8 +686,8 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                     </div>
                     <p className="text-xs text-slate-300">
                       {config?.spreadsheetUrl
-                        ? `ไฟล์ที่เชื่อมไว้: ${config.spreadsheetTitle || 'Buddy Heal Jai Analytics'}`
-                        : 'วางลิงก์ Google Sheets ที่ต้องการอัปเดตทับด้วยข้อมูลล่าสุดจาก Firebase'}
+                        ? `ไฟล์ที่เชื่อมต่ออยู่: ${config.spreadsheetTitle || 'Buddy Heal Jai Analytics'}`
+                        : 'วางลิงก์ Google Sheets ที่ต้องการเขียนทับด้วยสถิติล่าสุดจาก Firebase'}
                     </p>
                     <div className="flex gap-1.5">
                       <input
@@ -611,7 +701,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                         type="button"
                         disabled={syncingSheets || !sheetInput.trim()}
                         onClick={() => void handleLinkManualSheet()}
-                        className="px-3 py-2 rounded-lg border border-slate-600 bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold whitespace-nowrap transition disabled:opacity-50"
+                        className="px-3 py-2 rounded-lg border border-slate-600 bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold whitespace-nowrap transition disabled:opacity-50 inline-flex items-center cursor-pointer"
                         title="บันทึกการผูกลิงก์"
                       >
                         <Link2 className="w-3.5 h-3.5" />
@@ -634,8 +724,12 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                       }
                       className="flex-1 min-h-[48px] px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs sm:text-sm shadow-md transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                     >
-                      <RefreshCw className={`w-4 h-4 shrink-0 ${syncingSheets ? 'animate-spin' : ''}`} />
-                      <span>{syncingSheets ? 'กำลังอัปเดต...' : '🔄 อัปเดตข้อมูลเข้า Google Sheets นี้'}</span>
+                      <RefreshCw
+                        className={`w-4 h-4 shrink-0 ${syncingSheets ? 'animate-spin' : ''}`}
+                      />
+                      <span>
+                        {syncingSheets ? 'กำลังอัปเดต...' : 'อัปเดตสถิติเข้า Google Sheets นี้'}
+                      </span>
                     </button>
 
                     {config?.spreadsheetUrl && (
@@ -659,9 +753,9 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                 <div className="p-3.5 bg-emerald-950/60 border border-emerald-500/40 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs">
                   <div className="flex items-center gap-2 min-w-0">
                     <FileSpreadsheet className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span className="text-slate-300">Google Sheets ล่าสุด:</span>
+                    <span className="text-slate-300">Google Sheets ปัจจุบัน:</span>
                     <strong className="text-white truncate max-w-xs sm:max-w-md">
-                      {config.spreadsheetTitle || 'Buddy Heal Jai - สถิติงานวิจัย'}
+                      {config.spreadsheetTitle || 'Buddy Heal Jai - สถิติบัญชีผู้ใช้งาน'}
                     </strong>
                   </div>
                   <div className="flex items-center gap-2">
@@ -692,32 +786,36 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
               )}
             </section>
 
-            {/* KPI Cards */}
+            {/* KPI Cards (Strictly Logged-In Accounts Only) */}
             {workbook && (
               <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1.5">
                   <div className="flex items-center justify-between text-xs text-slate-500">
-                    <span>บัญชีผู้ใช้งานทั้งหมด</span>
+                    <span>บัญชีที่ล็อกอินทั้งหมด</span>
                     <Users className="w-4 h-4 text-slate-400" />
                   </div>
                   <p className="text-2xl font-bold text-slate-900 tabular-nums">
                     {workbook.summary.totalUsers}
                   </p>
                   <p className="text-xs text-slate-600 tabular-nums">
-                    @bcn.ac.th: {workbook.summary.bcnUsers} • Guest: {workbook.summary.uniqueAnonVisitors}
+                    Gmail: {workbook.summary.gmailUsers} • @bcn.ac.th: {workbook.summary.bcnUsers}
+                    {workbook.summary.gmailLinkedUsers > 0
+                      ? ` (ผูก Gmail ${workbook.summary.gmailLinkedUsers})`
+                      : ''}
                   </p>
                 </div>
 
                 <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1.5">
                   <div className="flex items-center justify-between text-xs text-slate-500">
-                    <span>ยินยอม PDPA &amp; จริยธรรม</span>
+                    <span>ยินยอม PDPA &amp; กิจกรรมฮีลใจ</span>
                     <ShieldCheck className="w-4 h-4 text-slate-400" />
                   </div>
                   <p className="text-2xl font-bold text-slate-900 tabular-nums">
                     {workbook.summary.pdpaAcceptedCount} / {workbook.summary.totalUsers}
                   </p>
                   <p className="text-xs text-slate-600 tabular-nums">
-                    อัตราการยินยอม {workbook.summary.pdpaConsentRatePct}%
+                    PDPA {workbook.summary.pdpaConsentRatePct}% • ฮีลใจรวม{' '}
+                    {workbook.summary.totalHealingActivities} ครั้ง
                   </p>
                 </div>
 
@@ -730,7 +828,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                     {workbook.summary.avgPreStress ?? '-'} → {workbook.summary.avgPostStress ?? '-'}
                   </p>
                   <p className="text-xs text-slate-600 tabular-nums">
-                    ผลต่างเฉลี่ย (Pre-Post):{' '}
+                    ผลต่างเฉลี่ย:{' '}
                     {workbook.summary.avgStressReduction !== null
                       ? `${workbook.summary.avgStressReduction > 0 ? '-' : '+'}${Math.abs(workbook.summary.avgStressReduction)} คะแนน`
                       : '-'}{' '}
@@ -740,58 +838,68 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
 
                 <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1.5">
                   <div className="flex items-center justify-between text-xs text-slate-500">
-                    <span>อารมณ์ ความสดใส &amp; การใช้งาน</span>
+                    <span>ความสดใส, Mind Quest &amp; 21 วัน</span>
                     <HeartPulse className="w-4 h-4 text-slate-400" />
                   </div>
                   <p className="text-2xl font-bold text-slate-900 tabular-nums">
                     {workbook.summary.avgMoodBrightness ?? '-'} / 5.00
                   </p>
                   <p className="text-xs text-slate-600 tabular-nums">
-                    บันทึกอารมณ์ {workbook.summary.totalMoodLogs} ครั้ง • กิจกรรม/เข้าชม {workbook.summary.totalAnonEvents} ครั้ง
+                    เช็กอินอารมณ์ {workbook.summary.totalMoodLogs} • ผ่าน 6 เกม{' '}
+                    {workbook.summary.mindQuestFullCompleteCount} • ใบรับรอง 21 วัน{' '}
+                    {workbook.summary.certUnlockedCount}
                   </p>
                 </div>
               </section>
             )}
 
-            {/* Device & Browser Quick Distribution */}
-            {workbook && (workbook.summary.deviceBreakdown.length > 0 || workbook.summary.browserBreakdown.length > 0) && (
-              <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-                    <Smartphone className="w-4 h-4 text-slate-500" />
-                    <span>อุปกรณ์ที่ผู้ใช้งานใช้เข้าเว็บ</span>
-                  </div>
-                  <div className="space-y-1.5">
-                    {workbook.summary.deviceBreakdown.map((item) => (
-                      <div key={item.label} className="flex items-center justify-between text-xs">
-                        <span className="text-slate-700">{item.label}</span>
-                        <span className="font-semibold text-slate-900 tabular-nums">{item.count}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-                <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-                    <Activity className="w-4 h-4 text-slate-500" />
-                    <span>เบราว์เซอร์และระดับความเสี่ยง</span>
-                  </div>
-                  <div className="space-y-1.5">
-                    {workbook.summary.browserBreakdown.map((item) => (
-                      <div key={item.label} className="flex items-center justify-between text-xs">
-                        <span className="text-slate-700">{item.label}</span>
-                        <span className="font-semibold text-slate-900 tabular-nums">{item.count}</span>
-                      </div>
-                    ))}
-                    <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-100">
-                      <span className="text-rose-700 font-medium">พบระดับความเครียดสูง (ต้องเฝ้าระวัง)</span>
-                      <span className="font-bold text-rose-700 tabular-nums">
-                        {workbook.summary.highRiskCount} บัญชี
-                      </span>
+            {/* Device & Browser Quick Distribution (Logged-in accounts only) */}
+            {workbook &&
+              (workbook.summary.deviceBreakdown.length > 0 ||
+                workbook.summary.browserBreakdown.length > 0) && (
+                <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+                      <Smartphone className="w-4 h-4 text-slate-500" />
+                      <span>อุปกรณ์ของบัญชีที่ล็อกอิน</span>
+                    </div>
+                    <div className="space-y-1.5">
+                      {workbook.summary.deviceBreakdown.map((item) => (
+                        <div key={item.label} className="flex items-center justify-between text-xs">
+                          <span className="text-slate-700">{item.label}</span>
+                          <span className="font-semibold text-slate-900 tabular-nums">
+                            {item.count} บัญชี
+                          </span>
+                        </div>
+                      ))}
                     </div>
                   </div>
-                </div>
-              </section>
-            )}
+                  <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+                      <Activity className="w-4 h-4 text-slate-500" />
+                      <span>เบราว์เซอร์และกลุ่มเฝ้าระวังความเครียด</span>
+                    </div>
+                    <div className="space-y-1.5">
+                      {workbook.summary.browserBreakdown.map((item) => (
+                        <div key={item.label} className="flex items-center justify-between text-xs">
+                          <span className="text-slate-700">{item.label}</span>
+                          <span className="font-semibold text-slate-900 tabular-nums">
+                            {item.count} บัญชี
+                          </span>
+                        </div>
+                      ))}
+                      <div className="flex items-center justify-between text-xs pt-1.5 border-t border-slate-100">
+                        <span className="text-rose-700 font-medium">
+                          บัญชีที่มีระดับความเครียดสูง (ต้องเฝ้าระวัง)
+                        </span>
+                        <span className="font-bold text-rose-700 tabular-nums">
+                          {workbook.summary.highRiskCount} บัญชี
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+              )}
 
             {/* 7-Tab Interactive Data Table */}
             <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -799,7 +907,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h3 className="text-sm sm:text-base font-bold text-slate-900">
-                      พรีวิวตารางข้อมูลที่จะส่งเข้า Google Sheets (7 แท็บ)
+                      พรีวิวตารางข้อมูลที่จะส่งเข้า Google Sheets (7 แท็บ • เฉพาะบัญชีที่ล็อกอิน)
                     </h3>
                     {activeTab && (
                       <p className="text-xs text-slate-500 mt-0.5">{activeTab.description}</p>
@@ -814,7 +922,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                           type="text"
                           value={searchQuery}
                           onChange={(e) => setSearchQuery(e.target.value)}
-                          placeholder="ค้นหาชื่อ, อีเมล, คะแนน..."
+                          placeholder="ค้นหาชื่อ, Gmail, คะแนน..."
                           className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-900 w-48 sm:w-56 focus:outline-none focus:ring-2 focus:ring-slate-300"
                         />
                       </div>
@@ -824,7 +932,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                           downloadWorkbookTabAsCsv(activeTab);
                           onToast('⬇️', `ดาวน์โหลด CSV แท็บ ${activeTab.title} แล้ว`);
                         }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium whitespace-nowrap transition"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium whitespace-nowrap transition cursor-pointer"
                       >
                         <Download className="w-3.5 h-3.5" />
                         <span>ดาวน์โหลด CSV</span>
@@ -833,9 +941,12 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                         type="button"
                         onClick={() => {
                           void copyToClipboardSafe(formatTabAsTsv(activeTab));
-                          onToast('📋', `คัดลอกข้อมูลแท็บ ${activeTab.title} แล้ว (วางใน Google Sheets ได้เลย)`);
+                          onToast(
+                            '📋',
+                            `คัดลอกข้อมูลแท็บ ${activeTab.title} แล้ว (วางใน Google Sheets ได้เลย)`
+                          );
                         }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium whitespace-nowrap transition"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium whitespace-nowrap transition cursor-pointer"
                       >
                         <Copy className="w-3.5 h-3.5" />
                         <span>คัดลอก TSV</span>
@@ -859,8 +970,8 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                           }}
                           className={
                             selected
-                              ? 'px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold whitespace-nowrap transition'
-                              : 'px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium whitespace-nowrap transition'
+                              ? 'px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold whitespace-nowrap transition cursor-pointer'
+                              : 'px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium whitespace-nowrap transition cursor-pointer'
                           }
                         >
                           {tab.title} ({tab.rows.length})
@@ -874,7 +985,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
               {/* Data Table Body */}
               {loadingData && !workbook ? (
                 <div className="p-12 text-center text-sm text-slate-500">
-                  กำลังดึงข้อมูลจาก Firebase Firestore...
+                  กำลังดึงข้อมูลบัญชีผู้ใช้งานจาก Firebase Firestore...
                 </div>
               ) : activeTab ? (
                 <div className="overflow-x-auto max-h-[540px]">
@@ -900,7 +1011,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                           >
                             {searchQuery
                               ? 'ไม่พบข้อมูลที่ตรงกับคำค้นหา'
-                              : 'ยังไม่มีข้อมูลในแท็บนี้'}
+                              : 'ยังไม่มีข้อมูลบัญชีที่ล็อกอินในแท็บนี้'}
                           </td>
                         </tr>
                       ) : (
@@ -911,7 +1022,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                               return (
                                 <td
                                   key={cIdx}
-                                  className={`px-3 py-2 text-slate-700 border-r border-slate-100 last:border-r-0 max-w-[280px] truncate ${
+                                  className={`px-3 py-2 text-slate-700 border-r border-slate-100 last:border-r-0 max-w-[300px] truncate ${
                                     isNumeric ? 'tabular-nums font-medium text-slate-900' : ''
                                   }`}
                                   title={String(cell ?? '')}
@@ -934,10 +1045,10 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">
-                    จัดการรายชื่ออีเมลผู้มีสิทธิ์เข้าถึง (Admin Allowlist)
+                    จัดการสิทธิ์แอดมิน (เพิ่ม / ลบ Gmail ผู้ดูแลระบบหลังบ้าน)
                   </h3>
                   <p className="text-xs text-slate-500">
-                    ผู้ดูแลหลัก ({PRIMARY_ADMIN_EMAILS.join(', ')}) และอีเมล Gmail ที่เพิ่มไว้ด้านล่างสามารถเปิดดูและอัปเดต Google Sheets ได้
+                    เพิ่ม Gmail ที่ต้องการให้เปิดลิงก์หลังบ้าน ({standaloneAdminUrl}) เพื่อดูสถิติ สร้าง และอัปเดต Google Sheets ได้หลายคนพร้อมกัน
                   </p>
                 </div>
               </div>
@@ -948,43 +1059,65 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                   required
                   value={newAdminEmail}
                   onChange={(e) => setNewAdminEmail(e.target.value)}
-                  placeholder="กรอก Gmail ที่ต้องการให้สิทธิ์ผู้ดูแล เช่น researcher@gmail.com"
+                  placeholder="กรอก Gmail แอดมินที่ต้องการเพิ่ม เช่น researcher@gmail.com"
                   className="flex-1 min-w-[240px] rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-300"
                 />
                 <button
                   type="submit"
                   disabled={adminBusy}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold whitespace-nowrap transition disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold whitespace-nowrap transition disabled:opacity-50 cursor-pointer"
                 >
                   <UserPlus className="w-3.5 h-3.5" />
-                  <span>เพิ่มผู้ดูแล</span>
+                  <span>เพิ่มแอดมิน</span>
                 </button>
               </form>
 
-              {adminList.length > 0 && (
-                <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
-                  {adminList.map((adm) => (
+              {/* Primary + Additional Admins List */}
+              <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
+                {PRIMARY_ADMIN_EMAILS.map((email) => (
+                  <div
+                    key={email}
+                    className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs bg-slate-50/70"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold text-slate-900 truncate">{email}</p>
+                      <p className="text-slate-500">แอดมินหลักของระบบ (สิทธิ์ถาวร)</p>
+                    </div>
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-200/80 text-slate-700 text-[11px] font-semibold whitespace-nowrap">
+                      <Lock className="w-3 h-3" />
+                      <span>แอดมินหลัก</span>
+                    </span>
+                  </div>
+                ))}
+
+                {adminList
+                  .filter(
+                    (adm) =>
+                      !(PRIMARY_ADMIN_EMAILS as readonly string[]).includes(adm.email.toLowerCase())
+                  )
+                  .map((adm) => (
                     <div
                       key={adm.id}
-                      className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs"
+                      className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs bg-white"
                     >
                       <div className="min-w-0">
                         <p className="font-medium text-slate-900 truncate">{adm.email}</p>
-                        <p className="text-slate-500 truncate">เพิ่มโดย: {adm.addedBy || '-'}</p>
+                        <p className="text-slate-500 truncate">
+                          เพิ่มโดย: {adm.addedBy || '-'}
+                        </p>
                       </div>
                       <button
                         type="button"
                         disabled={adminBusy}
                         onClick={() => void handleRemoveAdmin(adm)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 hover:border-rose-200 hover:bg-rose-50 text-slate-600 hover:text-rose-700 text-xs font-medium whitespace-nowrap transition"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 hover:border-rose-200 hover:bg-rose-50 text-slate-600 hover:text-rose-700 text-xs font-medium whitespace-nowrap transition cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                         <span>ลบสิทธิ์</span>
                       </button>
                     </div>
                   ))}
-                </div>
-              )}
+              </div>
             </section>
           </>
         )}
@@ -1000,12 +1133,12 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
               </div>
               <h3 className="text-base font-bold text-slate-900">
                 {confirmAction.type === 'create'
-                  ? 'ยืนยันการสร้าง Google Sheets ใหม่ทันที'
-                  : 'ยืนยันการอัปเดตข้อมูลลง Google Sheets'}
+                  ? 'ยืนยันการสร้าง Google Sheets ใหม่'
+                  : 'ยืนยันการอัปเดตสถิติลง Google Sheets'}
               </h3>
               <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
                 {confirmAction.type === 'create'
-                  ? `ระบบจะสร้างไฟล์ Google Sheets ชื่อ "${confirmAction.title}" ใน Google Drive ของคุณ และเขียนข้อมูลสถิติล่าสุดจาก Firebase ทั้งหมด 7 แท็บอย่างละเอียด`
+                  ? `ระบบจะสร้างไฟล์ Google Sheets ชื่อ "${confirmAction.title}" ใน Google Drive ของคุณ และเขียนข้อมูลสถิติล่าสุดจาก Firebase ครบทั้ง 7 แท็บ (เฉพาะบัญชีที่ล็อกอินเท่านั้น)`
                   : `ระบบจะดึงข้อมูลล่าสุดจาก Firebase แล้วเขียนทับข้อมูลทั้ง 7 แท็บลงในไฟล์ "${confirmAction.spreadsheetTitle}" (${confirmAction.spreadsheetId})`}
               </p>
             </div>
@@ -1013,13 +1146,26 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
             <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 text-xs text-slate-700 space-y-1 tabular-nums">
               {workbook ? (
                 <>
-                  <p className="font-semibold text-slate-900">สรุปข้อมูลที่จะถูกส่งเข้า Google Sheets:</p>
-                  <p>• บัญชีผู้ใช้งาน: {workbook.summary.totalUsers} บัญชี (@bcn.ac.th {workbook.summary.bcnUsers})</p>
-                  <p>• บันทึกอารมณ์: {workbook.summary.totalMoodLogs} รายการ</p>
-                  <p>• กิจกรรม / การเข้าชม / อุปกรณ์: {workbook.summary.totalAnonEvents} รายการ</p>
+                  <p className="font-semibold text-slate-900">
+                    สรุปข้อมูลบัญชีที่ล็อกอินที่จะส่งเข้า Google Sheets:
+                  </p>
+                  <p>
+                    • บัญชีผู้ใช้งาน: {workbook.summary.totalUsers} บัญชี (Gmail{' '}
+                    {workbook.summary.gmailUsers} / @bcn.ac.th {workbook.summary.bcnUsers})
+                  </p>
+                  <p>
+                    • ประวัติทดสอบความเครียด: {workbook.summary.totalStressLogs} ครั้ง (Pre{' '}
+                    {workbook.summary.totalPreTests} / Post {workbook.summary.totalPostTests})
+                  </p>
+                  <p>• บันทึกเช็กอินอารมณ์: {workbook.summary.totalMoodLogs} รายการ</p>
+                  <p>
+                    • รายงาน UAT &amp; ส่งต่อดูแลใจ: {workbook.summary.totalFeedbackLogs} รายการ
+                  </p>
                 </>
               ) : (
-                <p className="text-slate-600">กำลังเตรียมส่งข้อมูลสถิติล่าสุดจาก Firebase ทั้ง 7 แท็บเข้าสู่ Google Sheets...</p>
+                <p className="text-slate-600">
+                  กำลังเตรียมดึงข้อมูลล่าสุดจาก Firebase ทั้ง 7 แท็บเข้าสู่ Google Sheets...
+                </p>
               )}
             </div>
 
@@ -1028,7 +1174,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                 type="button"
                 disabled={syncingSheets}
                 onClick={() => setConfirmAction(null)}
-                className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition"
+                className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition cursor-pointer"
               >
                 ยกเลิก
               </button>

@@ -389,6 +389,19 @@ export function EntryAuthGate({
               <p className="text-[11px] text-ink-muted text-center leading-relaxed">
                 เมื่อกดเข้าใช้งาน ถือว่ารับทราบเจตจำนงจริยธรรมการวิจัยและการเก็บข้อมูลเป็นความลับแล้ว
               </p>
+              <div className="pt-1 text-center">
+                <a
+                  href="/admin"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    window.history.pushState({}, '', '/admin');
+                    window.dispatchEvent(new PopStateEvent('popstate'));
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-slate-600 underline underline-offset-2 transition"
+                >
+                  ระบบหลังบ้านสำหรับแอดมิน (/admin)
+                </a>
+              </div>
             </div>
           </div>
         </div>

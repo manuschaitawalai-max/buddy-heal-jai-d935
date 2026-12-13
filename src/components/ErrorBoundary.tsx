@@ -38,6 +38,11 @@ export class ErrorBoundary extends Component<Props, State> {
             <p className="text-sm text-ink-muted leading-relaxed">
               ขออภัยในความไม่สะดวก ข้อมูลของคุณยังคงปลอดภัย สามารถกดปุ่มด้านล่างเพื่อรีเฟรชหน้าได้เลยค่ะ
             </p>
+            {this.state.errorMessage && (
+              <p className="text-xs text-rose-600 bg-rose-50 border border-rose-100 rounded-xl px-3 py-2 break-words">
+                {this.state.errorMessage}
+              </p>
+            )}
             <button
               type="button"
               onClick={() => window.location.reload()}

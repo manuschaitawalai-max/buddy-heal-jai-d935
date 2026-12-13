@@ -10,6 +10,7 @@
 7. `/analyticsConfig/public` stores only non-secret Google Sheet reference (`appsScriptUrl`, `spreadsheetId`, `spreadsheetUrl`, `spreadsheetTitle`). Reading `public` is allowed for analytics routing; creating, updating, or deleting is strictly restricted to verified admins (`isAdmin()`).
 8. `/adminEmails/{emailDocId}` is manageable exclusively by verified admins (`email_verified == true`) to allow adding or removing additional admin accounts.
 9. `/anonStatsEvents/{eventId}` allows strictly bounded non-PII telemetry event creation (`visit`, `activity`, `game` with random `anonId` only, `syncedToSheets == false`, `createdAt == request.time`) and admin/eventType-guarded reads, while `update` (`syncedToSheets` only) and `delete` remain restricted strictly to verified admins (`isAdmin()`).
+10. `/appAccountAnalytics/{userKey}` stores 1 authoritative analytics summary per registered `@bcn.ac.th` account (zero non-logged-in Guest data). Reads (`get`, `list`) and `delete` are strictly restricted to verified admins (`isAdmin()`). `create` and `update` require an existing registered parent `/appAccounts/{accountHash}`, immutable identity keys (`userKey`, `accountHash`, `email`, `createdAt`), server `request.time` timestamps, and strictly bounded native maps/lists (no raw private journal text).
 
 ## 2. Dirty Dozen Adversarial Payloads (Expected: PERMISSION_DENIED)
 1. Unauthenticated read or list query on `/users` or `/users/{uid}` or `/adminEmails`.

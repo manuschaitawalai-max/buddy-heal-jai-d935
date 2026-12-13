@@ -866,6 +866,74 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["backupKey", "accountHash", "displayName", "stateJson", "createdAt", "updatedAt"]
+    },
+    "AppAccountAnalytics": {
+      "title": "AppAccountAnalytics",
+      "description": "Complete per-account analytics document for registered logged-in @bcn.ac.th accounts (zero guest data); readable and deletable strictly by verified admins.",
+      "type": "object",
+      "properties": {
+        "userKey": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accountHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 11,
+          "maxLength": 120,
+          "pattern": "^[a-zA-Z0-9._%+-]+@bcn\\.ac\\.th$"
+        },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "linkedGmail": { "type": "string", "maxLength": 120 },
+        "profile": {
+          "type": "object",
+          "description": "PDPA status, device/browser summary, heart points, healing activities, counts, preferred method, and user needs."
+        },
+        "quest": {
+          "type": "object",
+          "description": "Mind Quest progress, Putho breathing cycles, proud/self-care reflections, 21-Day Challenge counts/dates, weekly quests, and certificate status."
+        },
+        "assessments": {
+          "type": "object",
+          "description": "Pre/Post T-PSS-10 scores, tiers, safety, item-level answers, Assessment 2 Pre/Post, Assessment 3, and Research 5-item results."
+        },
+        "moodSummary": {
+          "type": "object",
+          "description": "Latest mood label/score/time, total check-in count, and average brightness score."
+        },
+        "recentMoods": { "type": "array" },
+        "recentStressLogs": { "type": "array" },
+        "recentFeedbacks": { "type": "array" },
+        "recentReferrals": { "type": "array" },
+        "lastActiveAt": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userKey",
+        "accountHash",
+        "email",
+        "name",
+        "linkedGmail",
+        "profile",
+        "quest",
+        "assessments",
+        "moodSummary",
+        "recentMoods",
+        "recentStressLogs",
+        "recentFeedbacks",
+        "recentReferrals",
+        "lastActiveAt",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -915,11 +983,15 @@
     },
     "/anonStatsEvents/{eventId}": {
       "schema": { "$ref": "#/entities/AnonStatsEvent" },
-      "description": "Strictly non-PII anonymous usage telemetry events for the shareable public analytics backoffice and Google Sheets sync; mutations/deletes restricted to verified admins."
+      "description": "Strictly non-PII anonymous usage telemetry events for legacy compatibility; not exported to Google Sheets."
     },
     "/appUserStats/{statId}": {
       "schema": { "$ref": "#/entities/AppUserStatSnapshot" },
-      "description": "Write-only statistics snapshots for @bcn.ac.th application users; readable and deletable strictly by verified admins."
+      "description": "Write-only legacy statistics snapshots for @bcn.ac.th application users; readable and deletable strictly by verified admins."
+    },
+    "/appAccountAnalytics/{userKey}": {
+      "schema": { "$ref": "#/entities/AppAccountAnalytics" },
+      "description": "Authoritative 1-doc-per-account analytics summary for registered logged-in @bcn.ac.th accounts; strictly admin-only read/list/delete."
     },
     "/appUsernames/{usernameHash}": {
       "schema": { "$ref": "#/entities/AppUsernameReservation" },

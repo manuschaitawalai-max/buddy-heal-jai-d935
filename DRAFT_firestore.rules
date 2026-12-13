@@ -25,10 +25,8 @@ service cloud.firestore {
     function isPrimaryAdmin() {
       return request.auth != null &&
         request.auth.token.email_verified == true &&
-        request.auth.token.email is string && (
-          request.auth.token.email.lower() == '15032549molly@gmail.com' ||
-          request.auth.token.email.lower() == 'manuschaitawalai@gmail.com'
-        );
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'manuschaitawalai@gmail.com';
     }
 
     function isAdmin() {
@@ -75,6 +73,50 @@ service cloud.firestore {
 
     function isValidWeeklyQuestWeeksList(arr) {
       return arr is list && arr.size() <= 3 && (arr.size() == 0 || arr[0] is number);
+    }
+
+    function isValidOptionalAnswersList(arr) {
+      return arr is list && arr.size() <= 12 && (arr.size() == 0 || arr[0] is number);
+    }
+
+    function isValidDateKeysList(arr) {
+      return arr is list && arr.size() <= 21 && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 20));
+    }
+
+    function isValidRecentMoodsList(arr) {
+      return arr is list && arr.size() <= 60 && (
+        arr.size() == 0 || (
+          arr[0] is map &&
+          arr[0].keys().hasOnly(['moodKey', 'emoji', 'label', 'score', 'tags', 'note', 'timestamp'])
+        )
+      );
+    }
+
+    function isValidRecentStressLogsList(arr) {
+      return arr is list && arr.size() <= 40 && (
+        arr.size() == 0 || (
+          arr[0] is map &&
+          arr[0].keys().hasOnly(['phase', 'score', 'safety', 'tier', 'answers', 'needs', 'timestamp'])
+        )
+      );
+    }
+
+    function isValidRecentFeedbacksList(arr) {
+      return arr is list && arr.size() <= 20 && (
+        arr.size() == 0 || (
+          arr[0] is map &&
+          arr[0].keys().hasOnly(['testerRole', 'usabilityScore', 'issueType', 'comment', 'deviceInfo', 'timestamp'])
+        )
+      );
+    }
+
+    function isValidRecentReferralsList(arr) {
+      return arr is list && arr.size() <= 20 && (
+        arr.size() == 0 || (
+          arr[0] is map &&
+          arr[0].keys().hasOnly(['channel', 'urgency', 'note', 'timestamp'])
+        )
+      );
     }
 
     // Entity Validation Blueprints
@@ -495,6 +537,172 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidAnalyticsProfileMap(m) {
+      return m is map &&
+        m.keys().hasAll([
+          'authProvider', 'pdpaAccepted', 'pdpaAcceptedAt', 'pdpaVersion',
+          'deviceType', 'browserType', 'userAgentSummary',
+          'points', 'healingActivities', 'journalCount', 'favoriteAffirmationsCount',
+          'preferredMethod', 'preferredMethodNote', 'userNeeds', 'dailyPreTestDateKey'
+        ]) &&
+        m.keys().hasOnly([
+          'authProvider', 'pdpaAccepted', 'pdpaAcceptedAt', 'pdpaVersion',
+          'deviceType', 'browserType', 'userAgentSummary',
+          'points', 'healingActivities', 'journalCount', 'favoriteAffirmationsCount',
+          'preferredMethod', 'preferredMethodNote', 'userNeeds', 'dailyPreTestDateKey'
+        ]) &&
+        isValidBoundedString(m.authProvider, 0, 20) &&
+        m.pdpaAccepted is bool &&
+        m.pdpaAcceptedAt is number && m.pdpaAcceptedAt >= 0 &&
+        isValidBoundedString(m.pdpaVersion, 0, 20) &&
+        isValidBoundedString(m.deviceType, 0, 40) &&
+        isValidBoundedString(m.browserType, 0, 40) &&
+        isValidBoundedString(m.userAgentSummary, 0, 120) &&
+        m.points is number && m.points >= 0 && m.points <= 1000000 &&
+        m.healingActivities is number && m.healingActivities >= 0 && m.healingActivities <= 100000 &&
+        m.journalCount is number && m.journalCount >= 0 && m.journalCount <= 10000 &&
+        m.favoriteAffirmationsCount is number && m.favoriteAffirmationsCount >= 0 && m.favoriteAffirmationsCount <= 10000 &&
+        isValidBoundedString(m.preferredMethod, 0, 160) &&
+        isValidBoundedString(m.preferredMethodNote, 0, 500) &&
+        isValidNeedsList(m.userNeeds) &&
+        isValidBoundedString(m.dailyPreTestDateKey, 0, 20);
+    }
+
+    function isValidAnalyticsQuestMap(m) {
+      return m is map &&
+        m.keys().hasAll([
+          'mindQuestCompletedGames', 'mindQuestUnlockedStage', 'mindQuestPuthoCycles', 'mindQuestScore',
+          'mindQuestLastProudText', 'mindQuestLastSelfCare',
+          'challenge21CompletedCount', 'challenge21SkippedCount', 'challenge21CycleStart',
+          'challenge21CompletedDates', 'weeklyQuestWeeks', 'unlockedCert', 'certCompletedDate'
+        ]) &&
+        m.keys().hasOnly([
+          'mindQuestCompletedGames', 'mindQuestUnlockedStage', 'mindQuestPuthoCycles', 'mindQuestScore',
+          'mindQuestLastProudText', 'mindQuestLastSelfCare',
+          'challenge21CompletedCount', 'challenge21SkippedCount', 'challenge21CycleStart',
+          'challenge21CompletedDates', 'weeklyQuestWeeks', 'unlockedCert', 'certCompletedDate'
+        ]) &&
+        isValidCompletedGamesList(m.mindQuestCompletedGames) &&
+        m.mindQuestUnlockedStage is number && m.mindQuestUnlockedStage >= 1 && m.mindQuestUnlockedStage <= 3 &&
+        m.mindQuestPuthoCycles is number && m.mindQuestPuthoCycles >= 0 && m.mindQuestPuthoCycles <= 10000 &&
+        m.mindQuestScore is number && m.mindQuestScore >= 0 && m.mindQuestScore <= 1000000 &&
+        isValidBoundedString(m.mindQuestLastProudText, 0, 1000) &&
+        isValidBoundedString(m.mindQuestLastSelfCare, 0, 200) &&
+        m.challenge21CompletedCount is number && m.challenge21CompletedCount >= 0 && m.challenge21CompletedCount <= 21 &&
+        m.challenge21SkippedCount is number && m.challenge21SkippedCount >= 0 && m.challenge21SkippedCount <= 21 &&
+        isValidBoundedString(m.challenge21CycleStart, 0, 20) &&
+        isValidDateKeysList(m.challenge21CompletedDates) &&
+        isValidWeeklyQuestWeeksList(m.weeklyQuestWeeks) &&
+        m.unlockedCert is bool &&
+        isValidBoundedString(m.certCompletedDate, 0, 60);
+    }
+
+    function isValidAnalyticsStressPart(m) {
+      return m.lastStressTier in ['normal', 'moderate', 'high', ''] &&
+        m.preStressScore is number && m.preStressScore >= -1 && m.preStressScore <= 40 &&
+        isValidBoundedString(m.preStressTier, 0, 20) &&
+        m.preStressSafety is number && m.preStressSafety >= 0 && m.preStressSafety <= 2 &&
+        m.preStressAt is number && m.preStressAt >= 0 &&
+        isValidOptionalAnswersList(m.preStressAnswers) &&
+        m.postStressScore is number && m.postStressScore >= -1 && m.postStressScore <= 40 &&
+        isValidBoundedString(m.postStressTier, 0, 20) &&
+        m.postStressSafety is number && m.postStressSafety >= 0 && m.postStressSafety <= 2 &&
+        m.postStressAt is number && m.postStressAt >= 0 &&
+        isValidOptionalAnswersList(m.postStressAnswers) &&
+        m.stressDiff is number && m.stressDiff >= -40 && m.stressDiff <= 40;
+    }
+
+    function isValidAnalyticsResearchPart(m) {
+      return m.a2PreTotal is number && m.a2PreTotal >= 0 && m.a2PreTotal <= 100 &&
+        m.a2PreMean is number && m.a2PreMean >= 0 && m.a2PreMean <= 5 &&
+        m.a2PreAt is number && m.a2PreAt >= 0 &&
+        isValidOptionalAnswersList(m.a2PreAnswers) &&
+        m.a2PostTotal is number && m.a2PostTotal >= 0 && m.a2PostTotal <= 100 &&
+        m.a2PostMean is number && m.a2PostMean >= 0 && m.a2PostMean <= 5 &&
+        m.a2PostAt is number && m.a2PostAt >= 0 &&
+        isValidOptionalAnswersList(m.a2PostAnswers) &&
+        m.a3Total is number && m.a3Total >= 0 && m.a3Total <= 100 &&
+        m.a3Mean is number && m.a3Mean >= 0 && m.a3Mean <= 5 &&
+        m.a3At is number && m.a3At >= 0 &&
+        isValidOptionalAnswersList(m.a3Answers) &&
+        m.researchTotal is number && m.researchTotal >= 0 && m.researchTotal <= 100 &&
+        isValidBoundedString(m.researchDate, 0, 60) &&
+        isValidOptionalAnswersList(m.researchAnswers);
+    }
+
+    function isValidAnalyticsAssessmentsMap(m) {
+      return m is map &&
+        m.keys().hasAll([
+          'lastStressTier',
+          'preStressScore', 'preStressTier', 'preStressSafety', 'preStressAt', 'preStressAnswers',
+          'postStressScore', 'postStressTier', 'postStressSafety', 'postStressAt', 'postStressAnswers',
+          'stressDiff',
+          'a2PreTotal', 'a2PreMean', 'a2PreAt', 'a2PreAnswers',
+          'a2PostTotal', 'a2PostMean', 'a2PostAt', 'a2PostAnswers',
+          'a3Total', 'a3Mean', 'a3At', 'a3Answers',
+          'researchTotal', 'researchDate', 'researchAnswers'
+        ]) &&
+        m.keys().hasOnly([
+          'lastStressTier',
+          'preStressScore', 'preStressTier', 'preStressSafety', 'preStressAt', 'preStressAnswers',
+          'postStressScore', 'postStressTier', 'postStressSafety', 'postStressAt', 'postStressAnswers',
+          'stressDiff',
+          'a2PreTotal', 'a2PreMean', 'a2PreAt', 'a2PreAnswers',
+          'a2PostTotal', 'a2PostMean', 'a2PostAt', 'a2PostAnswers',
+          'a3Total', 'a3Mean', 'a3At', 'a3Answers',
+          'researchTotal', 'researchDate', 'researchAnswers'
+        ]) &&
+        isValidAnalyticsStressPart(m) &&
+        isValidAnalyticsResearchPart(m);
+    }
+
+    function isValidAnalyticsMoodSummaryMap(m) {
+      return m is map &&
+        m.keys().hasAll(['latestMoodLabel', 'latestMoodScore', 'latestMoodAt', 'moodCount', 'moodAvgScore']) &&
+        m.keys().hasOnly(['latestMoodLabel', 'latestMoodScore', 'latestMoodAt', 'moodCount', 'moodAvgScore']) &&
+        isValidBoundedString(m.latestMoodLabel, 0, 60) &&
+        m.latestMoodScore is number && m.latestMoodScore >= 0 && m.latestMoodScore <= 5 &&
+        m.latestMoodAt is number && m.latestMoodAt >= 0 &&
+        m.moodCount is number && m.moodCount >= 0 && m.moodCount <= 10000 &&
+        m.moodAvgScore is number && m.moodAvgScore >= 0 && m.moodAvgScore <= 5;
+    }
+
+    function isValidAppAccountAnalytics(data, userKey) {
+      return data.keys().hasAll([
+          'userKey', 'accountHash', 'email', 'name', 'linkedGmail',
+          'profile', 'quest', 'assessments', 'moodSummary',
+          'recentMoods', 'recentStressLogs', 'recentFeedbacks', 'recentReferrals',
+          'lastActiveAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userKey', 'accountHash', 'email', 'name', 'linkedGmail',
+          'profile', 'quest', 'assessments', 'moodSummary',
+          'recentMoods', 'recentStressLogs', 'recentFeedbacks', 'recentReferrals',
+          'lastActiveAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.userKey) &&
+        data.userKey == userKey &&
+        data.userKey.size() >= 4 && data.userKey.size() <= 128 &&
+        isValidId(data.accountHash) &&
+        isValidBoundedString(data.accountHash, 64, 64) &&
+        data.accountHash.matches('^[a-f0-9]{64}$') &&
+        isValidBoundedString(data.email, 11, 120) &&
+        data.email.matches('^[a-zA-Z0-9._%+-]+@bcn\\.ac\\.th$') &&
+        isValidBoundedString(data.name, 1, 120) &&
+        isValidBoundedString(data.linkedGmail, 0, 120) &&
+        isValidAnalyticsProfileMap(data.profile) &&
+        isValidAnalyticsQuestMap(data.quest) &&
+        isValidAnalyticsAssessmentsMap(data.assessments) &&
+        isValidAnalyticsMoodSummaryMap(data.moodSummary) &&
+        isValidRecentMoodsList(data.recentMoods) &&
+        isValidRecentStressLogsList(data.recentStressLogs) &&
+        isValidRecentFeedbacksList(data.recentFeedbacks) &&
+        isValidRecentReferralsList(data.recentReferrals) &&
+        data.lastActiveAt is number && data.lastActiveAt >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // Connection validation probe path (denied cleanly, verifies server reachability)
     match /test/connection {
       allow get: if false;
@@ -551,6 +759,33 @@ service cloud.firestore {
       allow delete: if isValidId(statId) && isAdmin();
     }
 
+    // Complete 1-doc-per-account analytics summary for registered logged-in @bcn.ac.th accounts; strictly admin-only reads
+    match /appAccountAnalytics/{userKey} {
+      allow get: if isValidId(userKey) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(userKey) &&
+        isValidAppAccountAnalytics(incoming(), userKey) &&
+        exists(/databases/$(database)/documents/appAccounts/$(incoming().accountHash)) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userKey) &&
+        isValidAppAccountAnalytics(incoming(), userKey) &&
+        exists(/databases/$(database)/documents/appAccounts/$(incoming().accountHash)) &&
+        incoming().userKey == existing().userKey &&
+        incoming().accountHash == existing().accountHash &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'linkedGmail', 'profile', 'quest', 'assessments', 'moodSummary',
+            'recentMoods', 'recentStressLogs', 'recentFeedbacks', 'recentReferrals',
+            'lastActiveAt', 'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(userKey) && isAdmin();
+    }
+
     // Non-PII hashed Username reservations enforcing unique display names
     match /appUsernames/{usernameHash} {
       allow get: if isValidId(usernameHash) && usernameHash.matches('^[a-f0-9]{64}$');
@@ -600,13 +835,15 @@ service cloud.firestore {
       );
     }
 
-    // Owner-only cross-device state backups bound to verified Google Sync UID
+    // Owner-only cross-device state backups bound to verified Google Sync UID; verified admin read for backoffice analytics
     match /appSyncedStates/{syncUid} {
-      allow get: if isValidId(syncUid) &&
-        request.auth != null &&
-        request.auth.token.email_verified == true &&
-        request.auth.uid == syncUid;
-      allow list: if false;
+      allow get: if isValidId(syncUid) && (
+        (request.auth != null &&
+          request.auth.token.email_verified == true &&
+          request.auth.uid == syncUid) ||
+        isAdmin()
+      );
+      allow list: if isAdmin();
       allow create: if isValidId(syncUid) &&
         isValidAppSyncedState(incoming(), syncUid) &&
         exists(/databases/$(database)/documents/appAccounts/$(incoming().accountHash)) &&
@@ -626,10 +863,10 @@ service cloud.firestore {
       );
     }
 
-    // Automatic cross-device state backups for registered @bcn.ac.th accounts (zero PII; list disabled)
+    // Automatic cross-device state backups for registered @bcn.ac.th accounts (verified admin list for complete backoffice analytics)
     match /appAccountBackups/{backupKey} {
-      allow get: if isValidId(backupKey) && backupKey.matches('^[a-f0-9]{64}$');
-      allow list: if false;
+      allow get: if isValidId(backupKey) && (backupKey.matches('^[a-f0-9]{64}$') || isAdmin());
+      allow list: if isAdmin();
       allow create: if isValidId(backupKey) &&
         backupKey.matches('^[a-f0-9]{64}$') &&
         isValidAppAccountBackup(incoming(), backupKey) &&

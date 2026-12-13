@@ -1,5 +1,6 @@
-import { initializeApp, type FirebaseApp } from 'firebase/app';
+import { getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import {
+  getAuth,
   initializeAuth,
   indexedDBLocalPersistence,
   browserLocalPersistence,
@@ -83,38 +84,44 @@ function createResilientFirestore(targetApp: FirebaseApp, dbId?: string): Firest
   }
 }
 
+function getOrCreateFirebaseApp(name?: string): FirebaseApp {
+  const existing = getApps().find((a) => (name ? a.name === name : a.name === '[DEFAULT]'));
+  if (existing) return existing;
+  return name ? initializeApp(firebaseConfig, name) : initializeApp(firebaseConfig);
+}
+
+function createResilientAuth(targetApp: FirebaseApp): Auth {
+  try {
+    return initializeAuth(targetApp, {
+      persistence: [indexedDBLocalPersistence, browserLocalPersistence, inMemoryPersistence],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    return getAuth(targetApp);
+  }
+}
+
 // Primary Firebase App: strictly for regular application users (university email accounts)
-const app = initializeApp(firebaseConfig);
+const app = getOrCreateFirebaseApp();
 const USER_NAMED_DB_ID = 'ai-studio-remixremixremixu-624cadad-1cfa-424a-bdb7-859fde40b65e';
 const configuredDbId =
   (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId || USER_NAMED_DB_ID;
 export const db = createResilientFirestore(app, configuredDbId);
-// Explicitly avoid loading popup/redirect cross-origin iframe at startup so iPhone Safari & Chrome never block cookies for visitors;
-// browserPopupRedirectResolver is passed directly to signInWithPopup when interactive sign-in is triggered.
-export const auth = initializeAuth(app, {
-  persistence: [indexedDBLocalPersistence, browserLocalPersistence, inMemoryPersistence],
-  popupRedirectResolver: browserPopupRedirectResolver,
-});
+export const auth = createResilientAuth(app);
 
 // Lazy-initialized Secondary Firebase App: strictly for backoffice / Google Sheets admin portal (/admin)
 let _adminServices: {
   adminApp: FirebaseApp;
   adminDb: Firestore;
-  adminDefaultFallbackDb: Firestore | null;
   adminAuth: Auth;
 } | null = null;
 
 function getAdminServices() {
   if (!_adminServices) {
-    const adminApp = initializeApp(firebaseConfig, 'bhj-admin-backoffice');
+    const adminApp = getOrCreateFirebaseApp('bhj-admin-backoffice');
     const adminDb = createResilientFirestore(adminApp, configuredDbId);
-    const adminDefaultFallbackDb =
-      configuredDbId !== '(default)' ? createResilientFirestore(adminApp) : null;
-    const adminAuth = initializeAuth(adminApp, {
-      persistence: [indexedDBLocalPersistence, browserLocalPersistence, inMemoryPersistence],
-      popupRedirectResolver: browserPopupRedirectResolver,
-    });
-    _adminServices = { adminApp, adminDb, adminDefaultFallbackDb, adminAuth };
+    const adminAuth = createResilientAuth(adminApp);
+    _adminServices = { adminApp, adminDb, adminAuth };
   }
   return _adminServices;
 }
@@ -128,12 +135,9 @@ let _syncServices: {
 
 function getSyncServices() {
   if (!_syncServices) {
-    const syncApp = initializeApp(firebaseConfig, 'bhj-gmail-sync');
+    const syncApp = getOrCreateFirebaseApp('bhj-gmail-sync');
     const syncDb = createResilientFirestore(syncApp, configuredDbId);
-    const syncAuth = initializeAuth(syncApp, {
-      persistence: [indexedDBLocalPersistence, browserLocalPersistence, inMemoryPersistence],
-      popupRedirectResolver: browserPopupRedirectResolver,
-    });
+    const syncAuth = createResilientAuth(syncApp);
     _syncServices = { syncApp, syncDb, syncAuth };
   }
   return _syncServices;
@@ -145,7 +149,6 @@ export const WORKSPACE_SHEETS_SCOPES = [
 ] as const;
 
 export const PRIMARY_ADMIN_EMAILS = [
-  '15032549molly@gmail.com',
   'manuschaitawalai@gmail.com',
 ] as const;
 
@@ -271,15 +274,26 @@ export function subscribeAdminAuth(callback: (user: User | null) => void): () =>
   });
 }
 
+let adminSignInInProgress = false;
+
+export function isAdminSignInInProgress(): boolean {
+  return adminSignInInProgress;
+}
+
 export async function signInAdminWithGoogle(): Promise<{ user: User; hasSheetsAccess: boolean }> {
   const { adminAuth } = getAdminServices();
   const provider = new GoogleAuthProvider();
   WORKSPACE_SHEETS_SCOPES.forEach((scope) => provider.addScope(scope));
   provider.setCustomParameters({ prompt: 'select_account' });
-  const cred = await signInWithPopup(adminAuth, provider, browserPopupRedirectResolver);
-  const oauthCred = GoogleAuthProvider.credentialFromResult(cred);
-  const hasSheetsAccess = storeMemoryWorkspaceToken(oauthCred?.accessToken);
-  return { user: cred.user, hasSheetsAccess };
+  adminSignInInProgress = true;
+  try {
+    const cred = await signInWithPopup(adminAuth, provider, browserPopupRedirectResolver);
+    const oauthCred = GoogleAuthProvider.credentialFromResult(cred);
+    const hasSheetsAccess = storeMemoryWorkspaceToken(oauthCred?.accessToken);
+    return { user: cred.user, hasSheetsAccess };
+  } finally {
+    adminSignInInProgress = false;
+  }
 }
 
 export async function authorizeWorkspaceSheetsAccess(): Promise<string> {
@@ -291,14 +305,19 @@ export async function authorizeWorkspaceSheetsAccess(): Promise<string> {
     prompt: 'consent select_account',
     ...(loginHint ? { login_hint: loginHint } : {}),
   });
-  const cred = await signInWithPopup(adminAuth, provider, browserPopupRedirectResolver);
-  const oauthCred = GoogleAuthProvider.credentialFromResult(cred);
-  const token = oauthCred?.accessToken || '';
-  if (!token) {
-    throw new Error('ไม่ได้รับสิทธิ์ Google Sheets / Google Drive Access Token กรุณากดอนุญาตอีกครั้งค่ะ');
+  adminSignInInProgress = true;
+  try {
+    const cred = await signInWithPopup(adminAuth, provider, browserPopupRedirectResolver);
+    const oauthCred = GoogleAuthProvider.credentialFromResult(cred);
+    const token = oauthCred?.accessToken || '';
+    if (!token) {
+      throw new Error('ไม่ได้รับสิทธิ์ Google Sheets / Google Drive Access Token กรุณากดอนุญาตอีกครั้งค่ะ');
+    }
+    storeMemoryWorkspaceToken(token);
+    return token;
+  } finally {
+    adminSignInInProgress = false;
   }
-  storeMemoryWorkspaceToken(token);
-  return token;
 }
 
 export async function registerWithEmailFirebase(
@@ -1477,6 +1496,207 @@ export async function syncAppUserStatsToCloud(
   }
 }
 
+export async function syncAppAccountAnalyticsToCloud(state: AppState): Promise<void> {
+  if (!state.student.loggedIn) return;
+  const normalizedEmail = clampStr(state.student.username.trim().toLowerCase(), 120);
+  if (!isUniversityEmail(normalizedEmail) || normalizedEmail.length < 11) return;
+
+  const userKey = sanitizeDocId(`u_${normalizedEmail}`);
+  const accountHash = await sha256Hex(`bhj_acct_${normalizedEmail}`);
+  const derivedName =
+    clampStr(
+      (!isDefaultPlaceholderName(state.student.name) ? state.student.name : '') ||
+        normalizedEmail.split('@')[0] ||
+        'student',
+      120
+    ) || 'student';
+
+  const latestStress = state.stressPost || state.stressPre;
+  const rawLastTier = String(latestStress?.tier || '').trim();
+  const lastTier: '' | StressTier =
+    rawLastTier === 'normal' || rawLastTier === 'moderate' || rawLastTier === 'high'
+      ? rawLastTier
+      : '';
+  const deviceSummary = detectClientDeviceSummary();
+  const moodCount = clampNum(state.moodHistory.length, 0, 10000);
+  const latestMood = state.moodHistory[0];
+  const moodAvgScore =
+    moodCount > 0
+      ? Number(
+          (
+            state.moodHistory.reduce((acc, m) => acc + Number(m.score || 0), 0) / moodCount
+          ).toFixed(2)
+        )
+      : 0;
+
+  const hasPre = Boolean(state.stressPre);
+  const hasPost = Boolean(state.stressPost);
+  const stressDiff =
+    state.stressPre && state.stressPost
+      ? clampNum(state.stressPre.score - state.stressPost.score, -40, 40)
+      : 0;
+  const { completedCount, skippedCount } = get21DayStats(state.challenge21);
+  const normalizedCompletedGames = Array.from(
+    new Set(
+      (state.mindQuest.completedGames || [])
+        .map((n) => Math.trunc(Number(n)))
+        .filter((n) => Number.isFinite(n) && n >= 1 && n <= 6)
+    )
+  ).slice(0, 6);
+
+  const normalizeAnswers = (arr?: number[]): number[] =>
+    Array.isArray(arr)
+      ? arr
+          .slice(0, 12)
+          .map((n) => Number(n))
+          .filter((n) => Number.isFinite(n))
+      : [];
+
+  const recentMoods = (state.moodHistory || []).slice(0, 60).map((m) => ({
+    moodKey: clampStr(m.moodKey || 'neutral', 24),
+    emoji: clampStr(m.emoji || '😊', 16),
+    label: clampStr(m.label || '', 60),
+    score: clampNum(m.score ?? 3, 1, 5),
+    tags: Array.isArray(m.tags) ? m.tags.slice(0, 8).map((t) => clampStr(t, 60)).filter(Boolean) : [],
+    note: clampStr(m.note || '', 400),
+    timestamp: clampNum(m.timestamp || Date.now(), 0, Number.MAX_SAFE_INTEGER),
+  }));
+
+  const recentStressLogs = (state.stressHistory || []).slice(0, 40).map((s) => ({
+    phase: s.phase === 'post' ? 'post' : 'pre',
+    score: clampNum(s.score ?? 0, 0, 40),
+    safety: clampNum(s.safety ?? 0, 0, 2),
+    tier:
+      s.tier === 'normal' || s.tier === 'moderate' || s.tier === 'high'
+        ? s.tier
+        : classifyStressTier(Number(s.score || 0), Number(s.safety || 0)),
+    answers: normalizeAnswers(s.answers),
+    needs: Array.isArray(s.needs)
+      ? s.needs.slice(0, 6).map((n) => clampStr(n, 40)).filter(Boolean)
+      : [],
+    timestamp: clampNum(s.timestamp || Date.now(), 0, Number.MAX_SAFE_INTEGER),
+  }));
+
+  const recentFeedbacks = (state.testFeedbacks || []).slice(0, 20).map((fb) => ({
+    testerRole: clampStr(fb.testerRole || 'ผู้ใช้งาน', 80),
+    usabilityScore: clampNum(fb.usabilityScore ?? 5, 1, 5),
+    issueType: clampStr(fb.issueType || 'no_issue', 40),
+    comment: clampStr(fb.comment || '', 800),
+    deviceInfo: clampStr(fb.deviceInfo || deviceSummary.userAgentSummary, 200),
+    timestamp: clampNum(fb.timestamp || Date.now(), 0, Number.MAX_SAFE_INTEGER),
+  }));
+
+  const recentReferrals = (state.referralRequests || []).slice(0, 20).map((rf) => ({
+    channel: clampStr(rf.channel || '', 120),
+    urgency: clampStr(rf.urgency || '', 120),
+    note: clampStr(rf.note || '', 800),
+    timestamp: clampNum(rf.timestamp || Date.now(), 0, Number.MAX_SAFE_INTEGER),
+  }));
+
+  const updatablePayload = {
+    name: derivedName,
+    linkedGmail: clampStr(state.student.linkedGmail || '', 120),
+    profile: {
+      authProvider: clampStr(state.student.authProvider || 'email', 20),
+      pdpaAccepted: Boolean(state.pdpaConsent?.accepted),
+      pdpaAcceptedAt: clampNum(state.pdpaConsent?.acceptedAt || 0, 0, Number.MAX_SAFE_INTEGER),
+      pdpaVersion: clampStr(state.pdpaConsent?.version || '1.0', 20),
+      deviceType: clampStr(deviceSummary.deviceType, 40),
+      browserType: clampStr(deviceSummary.browserType, 40),
+      userAgentSummary: clampStr(deviceSummary.userAgentSummary, 120),
+      points: clampNum(state.points, 0, 1000000),
+      healingActivities: clampNum(state.healingActivities, 0, 100000),
+      journalCount: clampNum((state.journalEntries || []).length, 0, 10000),
+      favoriteAffirmationsCount: clampNum((state.favoriteAffirmations || []).length, 0, 10000),
+      preferredMethod: clampStr(state.preferredMethod || '', 160),
+      preferredMethodNote: clampStr(state.preferredMethodNote || '', 500),
+      userNeeds: (state.userNeeds || [])
+        .slice(0, 6)
+        .map((n) => clampStr(n, 40))
+        .filter(Boolean),
+      dailyPreTestDateKey: clampStr(state.dailyPreTestDateKey || '', 20),
+    },
+    quest: {
+      mindQuestCompletedGames: normalizedCompletedGames,
+      mindQuestUnlockedStage: getUnlockedStage(normalizedCompletedGames),
+      mindQuestPuthoCycles: clampNum(state.mindQuest.puthoCycles, 0, 10000),
+      mindQuestScore: clampNum(state.mindQuest.score, 0, 1000000),
+      mindQuestLastProudText: clampStr(state.mindQuest.lastProudText || '', 1000),
+      mindQuestLastSelfCare: clampStr(state.mindQuest.lastSelfCare || '', 200),
+      challenge21CompletedCount: clampNum(completedCount, 0, 21),
+      challenge21SkippedCount: clampNum(skippedCount, 0, 21),
+      challenge21CycleStart: clampStr(state.challenge21.cycleStartDateKey || '', 20),
+      challenge21CompletedDates: (state.challenge21.completedDates || [])
+        .slice(0, 21)
+        .map((d) => clampStr(d, 20))
+        .filter(Boolean),
+      weeklyQuestWeeks: normalizeWeeklyQuestWeeks(state.challenge21.weeklyQuestWeeks),
+      unlockedCert: Boolean(state.challenge21.unlockedCert),
+      certCompletedDate: clampStr(state.challenge21.certCompletedDate || '', 60),
+    },
+    assessments: {
+      lastStressTier: lastTier,
+      preStressScore: hasPre ? clampNum(state.stressPre?.score, -1, 40) : -1,
+      preStressTier: clampStr(state.stressPre?.tier || '', 20),
+      preStressSafety: clampNum(state.stressPre?.safety ?? 0, 0, 2),
+      preStressAt: clampNum(state.stressPre?.timestamp ?? 0, 0, Number.MAX_SAFE_INTEGER),
+      preStressAnswers: normalizeAnswers(state.stressPre?.answers),
+      postStressScore: hasPost ? clampNum(state.stressPost?.score, -1, 40) : -1,
+      postStressTier: clampStr(state.stressPost?.tier || '', 20),
+      postStressSafety: clampNum(state.stressPost?.safety ?? 0, 0, 2),
+      postStressAt: clampNum(state.stressPost?.timestamp ?? 0, 0, Number.MAX_SAFE_INTEGER),
+      postStressAnswers: normalizeAnswers(state.stressPost?.answers),
+      stressDiff,
+      a2PreTotal: clampNum(state.assessment2.pre?.total ?? 0, 0, 100),
+      a2PreMean: clampNum(state.assessment2.pre?.mean ?? 0, 0, 5),
+      a2PreAt: clampNum(state.assessment2.pre?.timestamp ?? 0, 0, Number.MAX_SAFE_INTEGER),
+      a2PreAnswers: normalizeAnswers(state.assessment2.pre?.answers),
+      a2PostTotal: clampNum(state.assessment2.post?.total ?? 0, 0, 100),
+      a2PostMean: clampNum(state.assessment2.post?.mean ?? 0, 0, 5),
+      a2PostAt: clampNum(state.assessment2.post?.timestamp ?? 0, 0, Number.MAX_SAFE_INTEGER),
+      a2PostAnswers: normalizeAnswers(state.assessment2.post?.answers),
+      a3Total: clampNum(state.assessment3?.total ?? 0, 0, 100),
+      a3Mean: clampNum(state.assessment3?.mean ?? 0, 0, 5),
+      a3At: clampNum(state.assessment3?.timestamp ?? 0, 0, Number.MAX_SAFE_INTEGER),
+      a3Answers: normalizeAnswers(state.assessment3?.answers),
+      researchTotal: clampNum(state.lastResearchAssessment?.total ?? 0, 0, 100),
+      researchDate: clampStr(state.lastResearchAssessment?.date || '', 60),
+      researchAnswers: normalizeAnswers(state.lastResearchAssessment?.answers),
+    },
+    moodSummary: {
+      latestMoodLabel: clampStr(latestMood?.label || '', 60),
+      latestMoodScore: clampNum(latestMood?.score ?? 0, 0, 5),
+      latestMoodAt: clampNum(latestMood?.timestamp ?? 0, 0, Number.MAX_SAFE_INTEGER),
+      moodCount: clampNum(moodCount, 0, 10000),
+      moodAvgScore: clampNum(moodAvgScore, 0, 5),
+    },
+    recentMoods,
+    recentStressLogs,
+    recentFeedbacks,
+    recentReferrals,
+    lastActiveAt: Date.now(),
+    updatedAt: serverTimestamp(),
+  };
+
+  const docRef = doc(db, 'appAccountAnalytics', userKey);
+  try {
+    await updateDoc(docRef, updatablePayload);
+  } catch {
+    try {
+      await setDoc(docRef, {
+        userKey,
+        accountHash,
+        email: normalizedEmail,
+        ...updatablePayload,
+        createdAt: serverTimestamp(),
+      });
+    } catch (err) {
+      // Non-fatal fallback: older accounts without appAccounts doc still sync via users/appUserStats
+      console.warn('syncAppAccountAnalyticsToCloud skipped:', err);
+    }
+  }
+}
+
 async function sha256Hex(raw: string): Promise<string> {
   const bytes = new TextEncoder().encode(raw);
   if (typeof window !== 'undefined' && window.crypto?.subtle) {
@@ -2277,21 +2497,9 @@ export async function listRecentAnonStatsEvents(maxRows = 500): Promise<AnonStat
     }
   };
 
-  const { adminDb, adminDefaultFallbackDb } = getAdminServices();
-  const [primaryEvents, fallbackEvents] = await Promise.all([
-    mapEventsFromDb(adminDb),
-    adminDefaultFallbackDb ? mapEventsFromDb(adminDefaultFallbackDb) : Promise.resolve([]),
-  ]);
-
-  const seenIds = new Set<string>();
-  const combined: AnonStatsEventRecord[] = [];
-  for (const ev of [...primaryEvents, ...fallbackEvents]) {
-    if (!seenIds.has(ev.id)) {
-      seenIds.add(ev.id);
-      combined.push(ev);
-    }
-  }
-  return combined.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0)).slice(0, capped);
+  const { adminDb } = getAdminServices();
+  const primaryEvents = await mapEventsFromDb(adminDb);
+  return primaryEvents.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0)).slice(0, capped);
 }
 
 export async function markAnonStatsEventsSynced(eventIds: string[]): Promise<void> {
@@ -2310,6 +2518,7 @@ export interface BackofficeUserRecord {
   uid: string;
   email: string;
   name: string;
+  linkedGmail: string;
   authProvider: string;
   pdpaAccepted: boolean;
   pdpaAcceptedAt: number;
@@ -2319,6 +2528,8 @@ export interface BackofficeUserRecord {
   userAgentSummary: string;
   points: number;
   healingActivities: number;
+  journalCount: number;
+  favoriteAffirmationsCount: number;
   userNeeds: string[];
   lastStressTier: string;
   dailyPreTestDateKey: string;
@@ -2329,23 +2540,43 @@ export interface BackofficeUserRecord {
   moodAvgScore: number;
   preStressScore: number;
   preStressTier: string;
+  preStressSafety: number;
   preStressAt: number;
+  preStressAnswers: number[];
   postStressScore: number;
   postStressTier: string;
+  postStressSafety: number;
   postStressAt: number;
+  postStressAnswers: number[];
   stressDiff: number;
   a2PreTotal: number;
+  a2PreMean: number;
+  a2PreAt: number;
+  a2PreAnswers: number[];
   a2PostTotal: number;
+  a2PostMean: number;
+  a2PostAt: number;
+  a2PostAnswers: number[];
   a3Total: number;
+  a3Mean: number;
+  a3At: number;
+  a3Answers: number[];
   researchTotal: number;
+  researchDate: string;
+  researchAnswers: number[];
   mindQuestCompletedGames: number[];
   mindQuestUnlockedStage: number;
   mindQuestPuthoCycles: number;
   mindQuestScore: number;
+  mindQuestLastProudText: string;
+  mindQuestLastSelfCare: string;
   challenge21CompletedCount: number;
   challenge21SkippedCount: number;
+  challenge21CycleStart: string;
+  challenge21CompletedDates: string[];
   weeklyQuestWeeks: number[];
   unlockedCert: boolean;
+  certCompletedDate: string;
   preferredMethod: string;
   preferredMethodNote: string;
   lastActiveAt: number;
@@ -2433,7 +2664,7 @@ function tsToMillis(val: unknown): number {
 }
 
 export async function fetchAllFirebaseBackofficeData(): Promise<FirebaseBackofficeSnapshot> {
-  const { adminAuth, adminDb, adminDefaultFallbackDb } = getAdminServices();
+  const { adminAuth, adminDb } = getAdminServices();
   if (!adminAuth.currentUser) {
     throw new Error('กรุณาเข้าสู่ระบบผู้ดูแลก่อนดึงข้อมูลจาก Firebase ค่ะ');
   }
@@ -2449,43 +2680,250 @@ export async function fetchAllFirebaseBackofficeData(): Promise<FirebaseBackoffi
   };
 
   type UserEntryItem = { docSnap: QueryDocumentSnapshot<DocumentData>; sourceDb: Firestore };
-  const combinedUserEntries: UserEntryItem[] = [];
-  let primaryErr: unknown = null;
   let primaryDocs: UserEntryItem[] = [];
-  let fallbackDocs: UserEntryItem[] = [];
-
   try {
     primaryDocs = await loadUsersFromDb(adminDb);
   } catch (err) {
-    primaryErr = err;
+    console.warn('Primary users list warning (continuing with analytics/stats collections):', err);
   }
 
-  if (adminDefaultFallbackDb) {
-    try {
-      fallbackDocs = await loadUsersFromDb(adminDefaultFallbackDb);
-    } catch {
-      // Fallback DB may not exist or have different rules
-    }
-  }
-
-  if (primaryErr && fallbackDocs.length === 0) {
-    handleFirestoreError(primaryErr, OperationType.LIST, 'users', adminAuth);
-  }
-
+  const combinedUserEntries: UserEntryItem[] = [];
   const seenUids = new Set<string>();
-  for (const item of [...primaryDocs, ...fallbackDocs]) {
+  for (const item of primaryDocs) {
     if (!seenUids.has(item.docSnap.id)) {
       seenUids.add(item.docSnap.id);
       combinedUserEntries.push(item);
     }
   }
 
-  const users: BackofficeUserRecord[] = [];
+  const usersByEmailMap = new Map<string, BackofficeUserRecord>();
   const moodLogs: BackofficeMoodLogRecord[] = [];
   const stressLogs: BackofficeStressLogRecord[] = [];
   const assessments: BackofficeAssessmentRecord[] = [];
   const feedbacks: BackofficeFeedbackRecord[] = [];
 
+  const existingMoodKeys = new Set<string>();
+  const existingStressKeys = new Set<string>();
+  const existingFeedbackKeys = new Set<string>();
+
+  const toNumArr = (val: unknown): number[] =>
+    Array.isArray(val) ? val.map((x) => Number(x)).filter((n) => Number.isFinite(n)) : [];
+  const toStrArr = (val: unknown): string[] =>
+    Array.isArray(val) ? val.map((x) => String(x || '').trim()).filter(Boolean) : [];
+
+  // 1) Authoritative 1-doc-per-account collection: appAccountAnalytics (strictly from this app's DB)
+  const loadAccountAnalyticsFromDb = async (targetDb: Firestore) => {
+    try {
+      const q = query(collection(targetDb, 'appAccountAnalytics'), limit(1000));
+      const snap = await getDocs(q);
+      return snap.docs;
+    } catch (err) {
+      console.warn('Could not list appAccountAnalytics:', err);
+      return [];
+    }
+  };
+
+  const primaryAnalyticsDocs = await loadAccountAnalyticsFromDb(adminDb);
+
+  const seenAnalyticsIds = new Set<string>();
+  for (const d of primaryAnalyticsDocs) {
+    if (seenAnalyticsIds.has(d.id)) continue;
+    seenAnalyticsIds.add(d.id);
+    const data = d.data();
+    const email = String(data.email || '').trim().toLowerCase();
+    if (!email || !email.includes('@')) continue;
+
+    const uid = String(data.userKey || d.id);
+    const userName = String(data.name || email.split('@')[0] || 'ไม่ระบุชื่อ');
+    const linkedGmail = String(data.linkedGmail || '');
+    const prof = (data.profile || {}) as Record<string, unknown>;
+    const quest = (data.quest || {}) as Record<string, unknown>;
+    const assess = (data.assessments || {}) as Record<string, unknown>;
+    const mSum = (data.moodSummary || {}) as Record<string, unknown>;
+    const authProvider = String(prof.authProvider || 'email');
+    const createdAtMs = tsToMillis(data.createdAt) || Number(data.lastActiveAt || 0);
+    const updatedAtMs = tsToMillis(data.updatedAt) || Number(data.lastActiveAt || 0);
+    const lastActiveAt = Number(data.lastActiveAt || updatedAtMs || 0);
+
+    const preScore = typeof assess.preStressScore === 'number' ? assess.preStressScore : -1;
+    const postScore = typeof assess.postStressScore === 'number' ? assess.postStressScore : -1;
+    const stressDiff =
+      preScore >= 0 && postScore >= 0 ? preScore - postScore : Number(assess.stressDiff || 0);
+
+    const rec: BackofficeUserRecord = {
+      uid,
+      email,
+      name: userName,
+      linkedGmail,
+      authProvider,
+      pdpaAccepted: Boolean(prof.pdpaAccepted),
+      pdpaAcceptedAt: Number(prof.pdpaAcceptedAt || 0),
+      pdpaVersion: String(prof.pdpaVersion || '1.0'),
+      deviceType: String(prof.deviceType || ''),
+      browserType: String(prof.browserType || ''),
+      userAgentSummary: String(prof.userAgentSummary || ''),
+      points: Number(prof.points || 0),
+      healingActivities: Number(prof.healingActivities || 0),
+      journalCount: Number(prof.journalCount || 0),
+      favoriteAffirmationsCount: Number(prof.favoriteAffirmationsCount || 0),
+      userNeeds: toStrArr(prof.userNeeds),
+      lastStressTier: String(assess.lastStressTier || assess.postStressTier || assess.preStressTier || ''),
+      dailyPreTestDateKey: String(prof.dailyPreTestDateKey || ''),
+      latestMoodLabel: String(mSum.latestMoodLabel || ''),
+      latestMoodScore: Number(mSum.latestMoodScore || 0),
+      latestMoodAt: Number(mSum.latestMoodAt || 0),
+      moodCount: Number(mSum.moodCount || 0),
+      moodAvgScore: Number(mSum.moodAvgScore || 0),
+      preStressScore: preScore,
+      preStressTier: String(assess.preStressTier || ''),
+      preStressSafety: Number(assess.preStressSafety || 0),
+      preStressAt: Number(assess.preStressAt || 0),
+      preStressAnswers: toNumArr(assess.preStressAnswers),
+      postStressScore: postScore,
+      postStressTier: String(assess.postStressTier || ''),
+      postStressSafety: Number(assess.postStressSafety || 0),
+      postStressAt: Number(assess.postStressAt || 0),
+      postStressAnswers: toNumArr(assess.postStressAnswers),
+      stressDiff,
+      a2PreTotal: Number(assess.a2PreTotal || 0),
+      a2PreMean: Number(assess.a2PreMean || 0),
+      a2PreAt: Number(assess.a2PreAt || 0),
+      a2PreAnswers: toNumArr(assess.a2PreAnswers),
+      a2PostTotal: Number(assess.a2PostTotal || 0),
+      a2PostMean: Number(assess.a2PostMean || 0),
+      a2PostAt: Number(assess.a2PostAt || 0),
+      a2PostAnswers: toNumArr(assess.a2PostAnswers),
+      a3Total: Number(assess.a3Total || 0),
+      a3Mean: Number(assess.a3Mean || 0),
+      a3At: Number(assess.a3At || 0),
+      a3Answers: toNumArr(assess.a3Answers),
+      researchTotal: Number(assess.researchTotal || 0),
+      researchDate: String(assess.researchDate || ''),
+      researchAnswers: toNumArr(assess.researchAnswers),
+      mindQuestCompletedGames: toNumArr(quest.mindQuestCompletedGames),
+      mindQuestUnlockedStage: Number(quest.mindQuestUnlockedStage || 1),
+      mindQuestPuthoCycles: Number(quest.mindQuestPuthoCycles || 0),
+      mindQuestScore: Number(quest.mindQuestScore || 0),
+      mindQuestLastProudText: String(quest.mindQuestLastProudText || ''),
+      mindQuestLastSelfCare: String(quest.mindQuestLastSelfCare || ''),
+      challenge21CompletedCount: Number(quest.challenge21CompletedCount || 0),
+      challenge21SkippedCount: Number(quest.challenge21SkippedCount || 0),
+      challenge21CycleStart: String(quest.challenge21CycleStart || ''),
+      challenge21CompletedDates: toStrArr(quest.challenge21CompletedDates),
+      weeklyQuestWeeks: normalizeWeeklyQuestWeeks(quest.weeklyQuestWeeks),
+      unlockedCert: Boolean(quest.unlockedCert),
+      certCompletedDate: String(quest.certCompletedDate || ''),
+      preferredMethod: String(prof.preferredMethod || ''),
+      preferredMethodNote: String(prof.preferredMethodNote || ''),
+      lastActiveAt,
+      createdAtMs,
+      updatedAtMs,
+    };
+    usersByEmailMap.set(email, rec);
+
+    const recentMoods = Array.isArray(data.recentMoods) ? data.recentMoods : [];
+    recentMoods.forEach((rawM: unknown, idx: number) => {
+      if (!rawM || typeof rawM !== 'object') return;
+      const m = rawM as Record<string, unknown>;
+      const ts = Number(m.timestamp || 0);
+      if (ts <= 0) return;
+      const mKey = `${email}::${ts}`;
+      if (existingMoodKeys.has(mKey)) return;
+      existingMoodKeys.add(mKey);
+      moodLogs.push({
+        id: `aa_m_${uid}_${idx}_${ts}`,
+        uid,
+        userEmail: email,
+        userName,
+        authProvider,
+        moodKey: String(m.moodKey || ''),
+        emoji: String(m.emoji || '😊'),
+        label: String(m.label || ''),
+        score: Number(m.score || 0),
+        tags: toStrArr(m.tags),
+        note: String(m.note || ''),
+        timestamp: ts,
+      });
+    });
+
+    const recentStress = Array.isArray(data.recentStressLogs) ? data.recentStressLogs : [];
+    recentStress.forEach((rawS: unknown, idx: number) => {
+      if (!rawS || typeof rawS !== 'object') return;
+      const s = rawS as Record<string, unknown>;
+      const ts = Number(s.timestamp || 0);
+      if (ts <= 0) return;
+      const phase = s.phase === 'post' ? 'post' : 'pre';
+      const sKey = `${email}::${phase}::${ts}`;
+      if (existingStressKeys.has(sKey)) return;
+      existingStressKeys.add(sKey);
+      const score = Number(s.score || 0);
+      const safety = Number(s.safety || 0);
+      stressLogs.push({
+        id: `aa_s_${uid}_${idx}_${ts}`,
+        uid,
+        userEmail: email,
+        userName,
+        authProvider,
+        phase,
+        score,
+        safety,
+        tier: String(s.tier || classifyStressTier(score, safety)),
+        answers: toNumArr(s.answers),
+        needs: toStrArr(s.needs),
+        timestamp: ts,
+      });
+    });
+
+    const recentFbs = Array.isArray(data.recentFeedbacks) ? data.recentFeedbacks : [];
+    recentFbs.forEach((rawF: unknown, idx: number) => {
+      if (!rawF || typeof rawF !== 'object') return;
+      const fb = rawF as Record<string, unknown>;
+      const ts = Number(fb.timestamp || 0);
+      if (ts <= 0) return;
+      const fKey = `${email}::uat::${ts}`;
+      if (existingFeedbackKeys.has(fKey)) return;
+      existingFeedbackKeys.add(fKey);
+      feedbacks.push({
+        id: `aa_fb_${uid}_${idx}_${ts}`,
+        uid,
+        userEmail: email,
+        userName,
+        type: 'uat_feedback',
+        roleOrChannel: String(fb.testerRole || 'ผู้ใช้งาน'),
+        scoreOrUrgency: `${Number(fb.usabilityScore || 0)}/5`,
+        issueType: String(fb.issueType || 'no_issue'),
+        commentOrNote: String(fb.comment || ''),
+        deviceInfo: String(fb.deviceInfo || rec.userAgentSummary || ''),
+        timestamp: ts,
+      });
+    });
+
+    const recentRefs = Array.isArray(data.recentReferrals) ? data.recentReferrals : [];
+    recentRefs.forEach((rawR: unknown, idx: number) => {
+      if (!rawR || typeof rawR !== 'object') return;
+      const rf = rawR as Record<string, unknown>;
+      const ts = Number(rf.timestamp || 0);
+      if (ts <= 0) return;
+      const rKey = `${email}::ref::${ts}`;
+      if (existingFeedbackKeys.has(rKey)) return;
+      existingFeedbackKeys.add(rKey);
+      feedbacks.push({
+        id: `aa_ref_${uid}_${idx}_${ts}`,
+        uid,
+        userEmail: email,
+        userName,
+        type: 'referral',
+        roleOrChannel: String(rf.channel || ''),
+        scoreOrUrgency: String(rf.urgency || ''),
+        issueType: 'ขอปรึกษา/ส่งต่อ',
+        commentOrNote: String(rf.note || ''),
+        deviceInfo: String(rec.userAgentSummary || ''),
+        timestamp: ts,
+      });
+    });
+  }
+
+  // 2) Legacy / Firebase Auth users collection + subcollections (logged-in accounts with email only)
   const BATCH_SIZE = 12;
 
   for (let i = 0; i < combinedUserEntries.length; i += BATCH_SIZE) {
@@ -2494,7 +2932,8 @@ export async function fetchAllFirebaseBackofficeData(): Promise<FirebaseBackoffi
       batch.map(async ({ docSnap: userDoc, sourceDb }) => {
         const uid = userDoc.id;
         const p = userDoc.data();
-        const userEmail = String(p.email || '');
+        const userEmail = String(p.email || '').trim().toLowerCase();
+        if (!userEmail || !userEmail.includes('@')) return;
         const userName = String(p.name || userEmail.split('@')[0] || 'ไม่ระบุชื่อ');
         const authProvider = String(p.authProvider || 'email');
 
@@ -2526,31 +2965,63 @@ export async function fetchAllFirebaseBackofficeData(): Promise<FirebaseBackoffi
             };
           })
           .sort((a, b) => b.timestamp - a.timestamp);
-        moodLogs.push(...userMoods);
+
+        for (const um of userMoods) {
+          const mKey = `${userEmail}::${um.timestamp}`;
+          if (!existingMoodKeys.has(mKey)) {
+            existingMoodKeys.add(mKey);
+            moodLogs.push(um);
+          }
+        }
 
         let completedDays = 0;
         let skippedDays = 0;
+        const completedDatesList: string[] = [];
         (daysSnap?.docs || []).forEach((d) => {
-          const st = String(d.data()?.status || '');
-          if (st === 'completed') completedDays += 1;
-          else if (st === 'skipped') skippedDays += 1;
+          const dd = d.data();
+          const st = String(dd?.status || '');
+          if (st === 'completed') {
+            completedDays += 1;
+            if (dd?.dateKey) completedDatesList.push(String(dd.dateKey));
+          } else if (st === 'skipped') {
+            skippedDays += 1;
+          }
         });
 
         let a2PreTotal = Number(p.a2PreTotal || 0);
+        let a2PreMean = 0;
+        let a2PreAt = 0;
+        let a2PreAnswers: number[] = [];
         let a2PostTotal = Number(p.a2PostTotal || 0);
+        let a2PostMean = 0;
+        let a2PostAt = 0;
+        let a2PostAnswers: number[] = [];
         let a3Total = Number(p.a3Total || 0);
+        let a3Mean = 0;
+        let a3At = 0;
+        let a3Answers: number[] = [];
         let researchTotal = Number(p.researchTotal || 0);
+        let researchDate = '';
+        let researchAnswers: number[] = [];
+
         let assessPreScore = typeof p.preStressScore === 'number' ? p.preStressScore : -1;
         let assessPreTier = String(p.preStressTier || '');
+        let assessPreSafety = 0;
         let assessPreAt = Number(p.preStressAt || 0);
+        let assessPreAnswers: number[] = [];
+
         let assessPostScore = typeof p.postStressScore === 'number' ? p.postStressScore : -1;
         let assessPostTier = String(p.postStressTier || '');
+        let assessPostSafety = 0;
         let assessPostAt = Number(p.postStressAt || 0);
+        let assessPostAnswers: number[] = [];
 
         (assessSnap?.docs || []).forEach((d) => {
           const a = d.data();
           const kind = String(a.kind || d.id);
           const total = Number(a.total || 0);
+          const avgVal = Number(a.average || 0);
+          const ansArr = toNumArr(a.answers);
           const ts = Number(a.timestamp || tsToMillis(a.updatedAt));
           assessments.push({
             id: `${uid}_${d.id}`,
@@ -2560,29 +3031,49 @@ export async function fetchAllFirebaseBackofficeData(): Promise<FirebaseBackoffi
             authProvider,
             kind,
             total,
-            average: Number(a.average || 0),
+            average: avgVal,
             extraScore: a.extraScore !== undefined ? Number(a.extraScore) : undefined,
             tierLabel: a.tierLabel ? String(a.tierLabel) : undefined,
-            answers: Array.isArray(a.answers) ? a.answers.map(Number) : [],
+            answers: ansArr,
             needs: Array.isArray(a.needs) ? a.needs.map(String) : [],
             timestamp: ts,
           });
-          if (kind === 'stress_pre' && assessPreScore < 0) {
-            assessPreScore = total;
-            assessPreTier = classifyStressTier(total, Number(a.extraScore || 0));
-            assessPreAt = ts;
-          } else if (kind === 'stress_screen' && assessPreScore < 0) {
-            assessPreScore = total;
-            assessPreTier = classifyStressTier(total, Number(a.extraScore || 0));
-            assessPreAt = ts;
-          } else if (kind === 'stress_post' && assessPostScore < 0) {
-            assessPostScore = total;
-            assessPostTier = classifyStressTier(total, Number(a.extraScore || 0));
-            assessPostAt = ts;
-          } else if (kind === 'a2_pre' && !a2PreTotal) a2PreTotal = total;
-          else if (kind === 'a2_post' && !a2PostTotal) a2PostTotal = total;
-          else if (kind === 'a3_post' && !a3Total) a3Total = total;
-          else if (kind === 'research_5' && !researchTotal) researchTotal = total;
+          if (kind === 'stress_pre' || kind === 'stress_screen') {
+            if (assessPreScore < 0 || ansArr.length > assessPreAnswers.length) {
+              assessPreScore = total;
+              assessPreSafety = Number(a.extraScore || 0);
+              assessPreTier = classifyStressTier(total, assessPreSafety);
+              assessPreAt = ts;
+              assessPreAnswers = ansArr;
+            }
+          } else if (kind === 'stress_post') {
+            if (assessPostScore < 0 || ansArr.length > assessPostAnswers.length) {
+              assessPostScore = total;
+              assessPostSafety = Number(a.extraScore || 0);
+              assessPostTier = classifyStressTier(total, assessPostSafety);
+              assessPostAt = ts;
+              assessPostAnswers = ansArr;
+            }
+          } else if (kind === 'a2_pre') {
+            a2PreTotal = total;
+            a2PreMean = avgVal;
+            a2PreAt = ts;
+            a2PreAnswers = ansArr;
+          } else if (kind === 'a2_post') {
+            a2PostTotal = total;
+            a2PostMean = avgVal;
+            a2PostAt = ts;
+            a2PostAnswers = ansArr;
+          } else if (kind === 'a3_post') {
+            a3Total = total;
+            a3Mean = avgVal;
+            a3At = ts;
+            a3Answers = ansArr;
+          } else if (kind === 'research_5') {
+            researchTotal = total;
+            researchDate = ts ? formatThaiDateTime(ts) : '';
+            researchAnswers = ansArr;
+          }
         });
 
         (sLogsSnap?.docs || []).forEach((d) => {
@@ -2591,64 +3082,83 @@ export async function fetchAllFirebaseBackofficeData(): Promise<FirebaseBackoffi
           const score = Number(s.score || 0);
           const safety = Number(s.safety || 0);
           const ts = Number(s.timestamp || tsToMillis(s.createdAt));
-          stressLogs.push({
-            id: `${uid}_${d.id}`,
-            uid,
-            userEmail,
-            userName,
-            authProvider,
-            phase,
-            score,
-            safety,
-            tier: String(s.tier || classifyStressTier(score, safety)),
-            answers: Array.isArray(s.answers) ? s.answers.map(Number) : [],
-            needs: Array.isArray(s.needs) ? s.needs.map(String) : [],
-            timestamp: ts,
-          });
+          const ansArr = toNumArr(s.answers);
+          const sKey = `${userEmail}::${phase}::${ts}`;
+          if (!existingStressKeys.has(sKey)) {
+            existingStressKeys.add(sKey);
+            stressLogs.push({
+              id: `${uid}_${d.id}`,
+              uid,
+              userEmail,
+              userName,
+              authProvider,
+              phase,
+              score,
+              safety,
+              tier: String(s.tier || classifyStressTier(score, safety)),
+              answers: ansArr,
+              needs: Array.isArray(s.needs) ? s.needs.map(String) : [],
+              timestamp: ts,
+            });
+          }
           if (phase === 'pre' && (assessPreScore < 0 || ts > assessPreAt)) {
             assessPreScore = score;
+            assessPreSafety = safety;
             assessPreTier = String(s.tier || classifyStressTier(score, safety));
             assessPreAt = ts;
+            if (ansArr.length > 0) assessPreAnswers = ansArr;
           }
           if (phase === 'post' && (assessPostScore < 0 || ts > assessPostAt)) {
             assessPostScore = score;
+            assessPostSafety = safety;
             assessPostTier = String(s.tier || classifyStressTier(score, safety));
             assessPostAt = ts;
+            if (ansArr.length > 0) assessPostAnswers = ansArr;
           }
         });
 
         (fbSnap?.docs || []).forEach((d) => {
           const fb = d.data();
-          feedbacks.push({
-            id: `${uid}_${d.id}`,
-            uid,
-            userEmail,
-            userName,
-            type: 'uat_feedback',
-            roleOrChannel: String(fb.testerRole || 'ผู้ทดลองใช้งาน'),
-            scoreOrUrgency: `${Number(fb.usabilityScore || 0)}/5`,
-            issueType: String(fb.issueType || 'no_issue'),
-            commentOrNote: String(fb.comment || ''),
-            deviceInfo: String(fb.deviceInfo || ''),
-            timestamp: Number(fb.timestamp || tsToMillis(fb.createdAt)),
-          });
+          const ts = Number(fb.timestamp || tsToMillis(fb.createdAt));
+          const fKey = `${userEmail}::uat::${ts}`;
+          if (!existingFeedbackKeys.has(fKey)) {
+            existingFeedbackKeys.add(fKey);
+            feedbacks.push({
+              id: `${uid}_${d.id}`,
+              uid,
+              userEmail,
+              userName,
+              type: 'uat_feedback',
+              roleOrChannel: String(fb.testerRole || 'ผู้ทดลองใช้งาน'),
+              scoreOrUrgency: `${Number(fb.usabilityScore || 0)}/5`,
+              issueType: String(fb.issueType || 'no_issue'),
+              commentOrNote: String(fb.comment || ''),
+              deviceInfo: String(fb.deviceInfo || ''),
+              timestamp: ts,
+            });
+          }
         });
 
         (refSnap?.docs || []).forEach((d) => {
           const rf = d.data();
-          feedbacks.push({
-            id: `${uid}_${d.id}`,
-            uid,
-            userEmail,
-            userName,
-            type: 'referral',
-            roleOrChannel: String(rf.channel || ''),
-            scoreOrUrgency: String(rf.urgency || ''),
-            issueType: 'ขอปรึกษา/ส่งต่อ',
-            commentOrNote: String(rf.note || ''),
-            deviceInfo: String(p.userAgentSummary || ''),
-            timestamp: Number(rf.timestamp || tsToMillis(rf.createdAt)),
-          });
+          const ts = Number(rf.timestamp || tsToMillis(rf.createdAt));
+          const rKey = `${userEmail}::ref::${ts}`;
+          if (!existingFeedbackKeys.has(rKey)) {
+            existingFeedbackKeys.add(rKey);
+            feedbacks.push({
+              id: `${uid}_${d.id}`,
+              uid,
+              userEmail,
+              userName,
+              type: 'referral',
+              roleOrChannel: String(rf.channel || ''),
+              scoreOrUrgency: String(rf.urgency || ''),
+              issueType: 'ขอปรึกษา/ส่งต่อ',
+              commentOrNote: String(rf.note || ''),
+              deviceInfo: String(p.userAgentSummary || ''),
+              timestamp: ts,
+            });
+          }
         });
 
         const moodCount = Math.max(Number(p.moodCount || 0), userMoods.length);
@@ -2657,65 +3167,144 @@ export async function fetchAllFirebaseBackofficeData(): Promise<FirebaseBackoffi
           userMoods.length > 0
             ? Number((userMoods.reduce((acc, m) => acc + m.score, 0) / userMoods.length).toFixed(2))
             : Number(p.moodAvgScore || 0);
-
         const computedStressDiff =
           assessPreScore >= 0 && assessPostScore >= 0 ? assessPreScore - assessPostScore : 0;
 
-        users.push({
-          uid,
-          email: userEmail,
-          name: userName,
-          authProvider,
-          pdpaAccepted: Boolean(p.pdpaAccepted),
-          pdpaAcceptedAt: Number(p.pdpaAcceptedAt || 0),
-          pdpaVersion: String(p.pdpaVersion || '1.0'),
-          deviceType: String(p.deviceType || ''),
-          browserType: String(p.browserType || ''),
-          userAgentSummary: String(p.userAgentSummary || ''),
-          points: Number(p.points || 0),
-          healingActivities: Number(p.healingActivities || 0),
-          userNeeds: Array.isArray(p.userNeeds) ? p.userNeeds.map(String) : [],
-          lastStressTier: String(p.lastStressTier || assessPostTier || assessPreTier || ''),
-          dailyPreTestDateKey: String(p.dailyPreTestDateKey || ''),
-          latestMoodLabel: latestMood?.label || String(p.latestMoodLabel || ''),
-          latestMoodScore: latestMood?.score ?? Number(p.latestMoodScore || 0),
-          latestMoodAt: latestMood?.timestamp ?? Number(p.latestMoodAt || 0),
-          moodCount,
-          moodAvgScore: computedMoodAvg,
-          preStressScore: assessPreScore,
-          preStressTier: assessPreTier,
-          preStressAt: assessPreAt,
-          postStressScore: assessPostScore,
-          postStressTier: assessPostTier,
-          postStressAt: assessPostAt,
-          stressDiff: computedStressDiff,
-          a2PreTotal,
-          a2PostTotal,
-          a3Total,
-          researchTotal,
-          mindQuestCompletedGames: Array.isArray(p.mindQuestCompletedGames)
-            ? p.mindQuestCompletedGames.map(Number)
-            : [],
-          mindQuestUnlockedStage: Number(p.mindQuestUnlockedStage || 1),
-          mindQuestPuthoCycles: Number(p.mindQuestPuthoCycles || 0),
-          mindQuestScore: Number(p.mindQuestScore || 0),
-          challenge21CompletedCount: completedDays,
-          challenge21SkippedCount: skippedDays,
-          weeklyQuestWeeks: normalizeWeeklyQuestWeeks(p.weeklyQuestWeeks),
-          unlockedCert: Boolean(p.unlockedCert),
-          preferredMethod: String(p.preferredMethod || ''),
-          preferredMethodNote: String(p.preferredMethodNote || ''),
-          lastActiveAt: Number(p.lastActiveAt || tsToMillis(p.updatedAt)),
-          createdAtMs: tsToMillis(p.createdAt),
-          updatedAtMs: tsToMillis(p.updatedAt),
-        });
+        const existing = usersByEmailMap.get(userEmail);
+        const legacyUpdatedAt = Number(p.lastActiveAt || tsToMillis(p.updatedAt));
+        if (!existing || legacyUpdatedAt > existing.lastActiveAt) {
+          usersByEmailMap.set(userEmail, {
+            uid,
+            email: userEmail,
+            name: userName,
+            linkedGmail: existing?.linkedGmail || '',
+            authProvider,
+            pdpaAccepted: Boolean(p.pdpaAccepted) || Boolean(existing?.pdpaAccepted),
+            pdpaAcceptedAt: Number(p.pdpaAcceptedAt || existing?.pdpaAcceptedAt || 0),
+            pdpaVersion: String(p.pdpaVersion || existing?.pdpaVersion || '1.0'),
+            deviceType: String(p.deviceType || existing?.deviceType || ''),
+            browserType: String(p.browserType || existing?.browserType || ''),
+            userAgentSummary: String(p.userAgentSummary || existing?.userAgentSummary || ''),
+            points: Math.max(Number(p.points || 0), existing?.points || 0),
+            healingActivities: Math.max(
+              Number(p.healingActivities || 0),
+              existing?.healingActivities || 0
+            ),
+            journalCount: existing?.journalCount || 0,
+            favoriteAffirmationsCount: existing?.favoriteAffirmationsCount || 0,
+            userNeeds:
+              Array.isArray(p.userNeeds) && p.userNeeds.length > 0
+                ? p.userNeeds.map(String)
+                : existing?.userNeeds || [],
+            lastStressTier: String(
+              p.lastStressTier || assessPostTier || assessPreTier || existing?.lastStressTier || ''
+            ),
+            dailyPreTestDateKey: String(
+              p.dailyPreTestDateKey || existing?.dailyPreTestDateKey || ''
+            ),
+            latestMoodLabel:
+              latestMood?.label || String(p.latestMoodLabel || existing?.latestMoodLabel || ''),
+            latestMoodScore:
+              latestMood?.score ?? Number(p.latestMoodScore || existing?.latestMoodScore || 0),
+            latestMoodAt:
+              latestMood?.timestamp ?? Number(p.latestMoodAt || existing?.latestMoodAt || 0),
+            moodCount: Math.max(moodCount, existing?.moodCount || 0),
+            moodAvgScore: computedMoodAvg || existing?.moodAvgScore || 0,
+            preStressScore: assessPreScore >= 0 ? assessPreScore : (existing?.preStressScore ?? -1),
+            preStressTier: assessPreTier || existing?.preStressTier || '',
+            preStressSafety: assessPreSafety || existing?.preStressSafety || 0,
+            preStressAt: assessPreAt || existing?.preStressAt || 0,
+            preStressAnswers:
+              assessPreAnswers.length > 0 ? assessPreAnswers : existing?.preStressAnswers || [],
+            postStressScore:
+              assessPostScore >= 0 ? assessPostScore : (existing?.postStressScore ?? -1),
+            postStressTier: assessPostTier || existing?.postStressTier || '',
+            postStressSafety: assessPostSafety || existing?.postStressSafety || 0,
+            postStressAt: assessPostAt || existing?.postStressAt || 0,
+            postStressAnswers:
+              assessPostAnswers.length > 0 ? assessPostAnswers : existing?.postStressAnswers || [],
+            stressDiff: computedStressDiff || existing?.stressDiff || 0,
+            a2PreTotal: a2PreTotal || existing?.a2PreTotal || 0,
+            a2PreMean: a2PreMean || existing?.a2PreMean || 0,
+            a2PreAt: a2PreAt || existing?.a2PreAt || 0,
+            a2PreAnswers: a2PreAnswers.length > 0 ? a2PreAnswers : existing?.a2PreAnswers || [],
+            a2PostTotal: a2PostTotal || existing?.a2PostTotal || 0,
+            a2PostMean: a2PostMean || existing?.a2PostMean || 0,
+            a2PostAt: a2PostAt || existing?.a2PostAt || 0,
+            a2PostAnswers: a2PostAnswers.length > 0 ? a2PostAnswers : existing?.a2PostAnswers || [],
+            a3Total: a3Total || existing?.a3Total || 0,
+            a3Mean: a3Mean || existing?.a3Mean || 0,
+            a3At: a3At || existing?.a3At || 0,
+            a3Answers: a3Answers.length > 0 ? a3Answers : existing?.a3Answers || [],
+            researchTotal: researchTotal || existing?.researchTotal || 0,
+            researchDate: researchDate || existing?.researchDate || '',
+            researchAnswers:
+              researchAnswers.length > 0 ? researchAnswers : existing?.researchAnswers || [],
+            mindQuestCompletedGames:
+              Array.isArray(p.mindQuestCompletedGames) && p.mindQuestCompletedGames.length > 0
+                ? p.mindQuestCompletedGames.map(Number)
+                : existing?.mindQuestCompletedGames || [],
+            mindQuestUnlockedStage: Math.max(
+              Number(p.mindQuestUnlockedStage || 1),
+              existing?.mindQuestUnlockedStage || 1
+            ),
+            mindQuestPuthoCycles: Math.max(
+              Number(p.mindQuestPuthoCycles || 0),
+              existing?.mindQuestPuthoCycles || 0
+            ),
+            mindQuestScore: Math.max(Number(p.mindQuestScore || 0), existing?.mindQuestScore || 0),
+            mindQuestLastProudText: String(
+              p.mindQuestLastProudText || existing?.mindQuestLastProudText || ''
+            ),
+            mindQuestLastSelfCare: String(
+              p.mindQuestLastSelfCare || existing?.mindQuestLastSelfCare || ''
+            ),
+            challenge21CompletedCount: Math.max(
+              completedDays,
+              existing?.challenge21CompletedCount || 0
+            ),
+            challenge21SkippedCount: Math.max(
+              skippedDays,
+              existing?.challenge21SkippedCount || 0
+            ),
+            challenge21CycleStart: String(
+              p.challenge21CycleStart || existing?.challenge21CycleStart || ''
+            ),
+            challenge21CompletedDates:
+              completedDatesList.length > 0
+                ? Array.from(new Set(completedDatesList)).sort()
+                : existing?.challenge21CompletedDates || [],
+            weeklyQuestWeeks:
+              normalizeWeeklyQuestWeeks(p.weeklyQuestWeeks).length > 0
+                ? normalizeWeeklyQuestWeeks(p.weeklyQuestWeeks)
+                : existing?.weeklyQuestWeeks || [],
+            unlockedCert: Boolean(p.unlockedCert) || Boolean(existing?.unlockedCert),
+            certCompletedDate: String(p.certCompletedDate || existing?.certCompletedDate || ''),
+            preferredMethod: String(p.preferredMethod || existing?.preferredMethod || ''),
+            preferredMethodNote: String(
+              p.preferredMethodNote || existing?.preferredMethodNote || ''
+            ),
+            lastActiveAt: Math.max(legacyUpdatedAt, existing?.lastActiveAt || 0),
+            createdAtMs: Math.min(
+              tsToMillis(p.createdAt) || Number.MAX_SAFE_INTEGER,
+              existing?.createdAtMs || Number.MAX_SAFE_INTEGER
+            ) === Number.MAX_SAFE_INTEGER
+              ? 0
+              : Math.min(
+                  tsToMillis(p.createdAt) || Number.MAX_SAFE_INTEGER,
+                  existing?.createdAtMs || Number.MAX_SAFE_INTEGER
+                ),
+            updatedAtMs: Math.max(tsToMillis(p.updatedAt), existing?.updatedAtMs || 0),
+          });
+        }
       })
     );
   }
 
+  // 3) Legacy appUserStats fallback (only fills accounts/logs not already in appAccountAnalytics or users)
   const loadAppUserStatsFromDb = async (targetDb: Firestore) => {
     try {
-      const q = query(collection(targetDb, 'appUserStats'), limit(500));
+      const q = query(collection(targetDb, 'appUserStats'), limit(1000));
       const snap = await getDocs(q);
       return snap.docs;
     } catch (err) {
@@ -2724,32 +3313,16 @@ export async function fetchAllFirebaseBackofficeData(): Promise<FirebaseBackoffi
     }
   };
 
-  const [primaryStatsDocs, fallbackStatsDocs] = await Promise.all([
-    loadAppUserStatsFromDb(adminDb),
-    adminDefaultFallbackDb ? loadAppUserStatsFromDb(adminDefaultFallbackDb) : Promise.resolve([]),
-  ]);
+  const primaryStatsDocs = await loadAppUserStatsFromDb(adminDb);
 
   const seenStatIds = new Set<string>();
   const allStatDocs: QueryDocumentSnapshot<DocumentData>[] = [];
-  for (const d of [...primaryStatsDocs, ...fallbackStatsDocs]) {
+  for (const d of primaryStatsDocs) {
     if (!seenStatIds.has(d.id)) {
       seenStatIds.add(d.id);
       allStatDocs.push(d);
     }
   }
-
-  const usersByEmail = new Set(
-    users.map((u) => u.email.trim().toLowerCase()).filter(Boolean)
-  );
-  const existingMoodKeys = new Set(
-    moodLogs.map((m) => `${m.userEmail.trim().toLowerCase()}::${m.timestamp}`)
-  );
-  const existingStressKeys = new Set(
-    stressLogs.map((s) => `${s.userEmail.trim().toLowerCase()}::${s.phase}::${s.timestamp}`)
-  );
-  const existingFeedbackKeys = new Set(
-    feedbacks.map((f) => `${f.userEmail.trim().toLowerCase()}::${f.timestamp}`)
-  );
 
   const latestStatByEmail = new Map<
     string,
@@ -2760,7 +3333,7 @@ export async function fetchAllFirebaseBackofficeData(): Promise<FirebaseBackoffi
   for (const d of allStatDocs) {
     const s = d.data();
     const email = String(s.email || '').trim().toLowerCase();
-    if (!email) continue;
+    if (!email || !email.includes('@')) continue;
     const uid = String(s.userKey || sanitizeDocId(`u_${email}`));
     const userName = String(s.name || email.split('@')[0] || 'ไม่ระบุชื่อ');
     const createdAtMs = tsToMillis(s.createdAt) || Number(s.lastActiveAt || 0);
@@ -2846,7 +3419,7 @@ export async function fetchAllFirebaseBackofficeData(): Promise<FirebaseBackoffi
       (String(s.latestFeedbackRole || '') || String(s.latestFeedbackComment || ''))
     ) {
       const fTs = activeMs;
-      const fKey = `${email}::${fTs}`;
+      const fKey = `${email}::uat::${fTs}`;
       if (!existingFeedbackKeys.has(fKey)) {
         existingFeedbackKeys.add(fKey);
         feedbacks.push({
@@ -2867,17 +3440,24 @@ export async function fetchAllFirebaseBackofficeData(): Promise<FirebaseBackoffi
   }
 
   latestStatByEmail.forEach(({ data: s, createdAtMs, activeMs }, email) => {
-    if (usersByEmail.has(email)) return;
-    usersByEmail.add(email);
+    if (usersByEmailMap.has(email)) {
+      const existing = usersByEmailMap.get(email)!;
+      const earliest = earliestCreatedByEmail.get(email) || 0;
+      if (earliest > 0 && (!existing.createdAtMs || earliest < existing.createdAtMs)) {
+        existing.createdAtMs = earliest;
+      }
+      return;
+    }
     const uid = String(s.userKey || sanitizeDocId(`u_${email}`));
     const preScore = typeof s.preStressScore === 'number' ? s.preStressScore : -1;
     const postScore = typeof s.postStressScore === 'number' ? s.postStressScore : -1;
     const diff = preScore >= 0 && postScore >= 0 ? preScore - postScore : Number(s.stressDiff || 0);
 
-    users.push({
+    usersByEmailMap.set(email, {
       uid,
       email,
       name: String(s.name || email.split('@')[0] || 'ไม่ระบุชื่อ'),
+      linkedGmail: '',
       authProvider: 'email',
       pdpaAccepted: Boolean(s.pdpaAccepted),
       pdpaAcceptedAt: Number(s.pdpaAcceptedAt || 0),
@@ -2887,6 +3467,8 @@ export async function fetchAllFirebaseBackofficeData(): Promise<FirebaseBackoffi
       userAgentSummary: String(s.userAgentSummary || ''),
       points: Number(s.points || 0),
       healingActivities: Number(s.healingActivities || 0),
+      journalCount: 0,
+      favoriteAffirmationsCount: 0,
       userNeeds: Array.isArray(s.userNeeds) ? s.userNeeds.map(String) : [],
       lastStressTier: String(s.lastStressTier || s.postStressTier || s.preStressTier || ''),
       dailyPreTestDateKey: String(s.dailyPreTestDateKey || ''),
@@ -2897,25 +3479,45 @@ export async function fetchAllFirebaseBackofficeData(): Promise<FirebaseBackoffi
       moodAvgScore: Number(s.moodAvgScore || 0),
       preStressScore: preScore,
       preStressTier: String(s.preStressTier || ''),
+      preStressSafety: Number(s.preStressSafety || 0),
       preStressAt: Number(s.preStressAt || 0),
+      preStressAnswers: [],
       postStressScore: postScore,
       postStressTier: String(s.postStressTier || ''),
+      postStressSafety: Number(s.postStressSafety || 0),
       postStressAt: Number(s.postStressAt || 0),
+      postStressAnswers: [],
       stressDiff: diff,
       a2PreTotal: Number(s.a2PreTotal || 0),
+      a2PreMean: 0,
+      a2PreAt: 0,
+      a2PreAnswers: [],
       a2PostTotal: Number(s.a2PostTotal || 0),
+      a2PostMean: 0,
+      a2PostAt: 0,
+      a2PostAnswers: [],
       a3Total: Number(s.a3Total || 0),
+      a3Mean: 0,
+      a3At: 0,
+      a3Answers: [],
       researchTotal: Number(s.researchTotal || 0),
+      researchDate: '',
+      researchAnswers: [],
       mindQuestCompletedGames: Array.isArray(s.mindQuestCompletedGames)
         ? s.mindQuestCompletedGames.map(Number)
         : [],
       mindQuestUnlockedStage: Number(s.mindQuestUnlockedStage || 1),
       mindQuestPuthoCycles: Number(s.mindQuestPuthoCycles || 0),
       mindQuestScore: Number(s.mindQuestScore || 0),
+      mindQuestLastProudText: '',
+      mindQuestLastSelfCare: '',
       challenge21CompletedCount: Number(s.challenge21CompletedCount || 0),
       challenge21SkippedCount: Number(s.challenge21SkippedCount || 0),
+      challenge21CycleStart: '',
+      challenge21CompletedDates: [],
       weeklyQuestWeeks: normalizeWeeklyQuestWeeks(s.weeklyQuestWeeks),
       unlockedCert: Boolean(s.unlockedCert),
+      certCompletedDate: '',
       preferredMethod: String(s.preferredMethod || ''),
       preferredMethodNote: '',
       lastActiveAt: activeMs,
@@ -2924,16 +3526,313 @@ export async function fetchAllFirebaseBackofficeData(): Promise<FirebaseBackoffi
     });
   });
 
-  const anonEvents = await listRecentAnonStatsEvents(500);
+  // 4) Account backup & Gmail-synced state recovery (strictly from this app's DB; captures every registered account even if created before appAccountAnalytics existed; never exposes private journal/affirmation text)
+  const loadStateBackupCollection = async (colName: 'appAccountBackups' | 'appSyncedStates') => {
+    try {
+      const q = query(collection(adminDb, colName), limit(1000));
+      const snap = await getDocs(q);
+      return snap.docs;
+    } catch (err) {
+      console.warn(`Could not list ${colName}:`, err);
+      return [];
+    }
+  };
+
+  const [backupDocs, syncedStateDocs] = await Promise.all([
+    loadStateBackupCollection('appAccountBackups'),
+    loadStateBackupCollection('appSyncedStates'),
+  ]);
+
+  const mergeBackupStateDoc = (docSnap: QueryDocumentSnapshot<DocumentData>) => {
+    const raw = docSnap.data();
+    let parsed: Partial<AppState> | null = null;
+    try {
+      parsed = JSON.parse(String(raw.stateJson || '{}')) as Partial<AppState>;
+    } catch {
+      return;
+    }
+    if (!parsed) return;
+    const restored = mergeWithDefaultState(parsed);
+    const email = String(restored.student.username || '').trim().toLowerCase();
+    if (!email || !email.includes('@')) return;
+
+    const uid = sanitizeDocId(`u_${email}`);
+    const displayNameFromDoc = String(raw.displayName || '').trim();
+    const userName =
+      (displayNameFromDoc.length >= 3 && !isDefaultPlaceholderName(displayNameFromDoc)
+        ? displayNameFromDoc
+        : '') ||
+      (!isDefaultPlaceholderName(restored.student.name) ? restored.student.name : '') ||
+      email.split('@')[0] ||
+      'ไม่ระบุชื่อ';
+    const linkedGmail = String(restored.student.linkedGmail || '').trim().toLowerCase();
+    const authProvider = String(restored.student.authProvider || 'email');
+    const createdAtMs = tsToMillis(raw.createdAt) || Number(restored.pdpaConsent?.acceptedAt || 0);
+    const updatedAtMs = tsToMillis(raw.updatedAt) || createdAtMs;
+
+    const { completedCount, skippedCount } = get21DayStats(restored.challenge21);
+    const moodCount = restored.moodHistory.length;
+    const latestMood = restored.moodHistory[0];
+    const moodAvgScore =
+      moodCount > 0
+        ? Number(
+            (
+              restored.moodHistory.reduce((acc, m) => acc + Number(m.score || 0), 0) / moodCount
+            ).toFixed(2)
+          )
+        : 0;
+
+    const preScore = restored.stressPre ? Number(restored.stressPre.score) : -1;
+    const postScore = restored.stressPost ? Number(restored.stressPost.score) : -1;
+    const stressDiff = preScore >= 0 && postScore >= 0 ? preScore - postScore : 0;
+    const latestStress = restored.stressPost || restored.stressPre;
+    const lastStressTier = String(latestStress?.tier || '');
+
+    const normalizedMqGames = Array.from(
+      new Set(
+        (restored.mindQuest.completedGames || [])
+          .map((n) => Math.trunc(Number(n)))
+          .filter((n) => Number.isFinite(n) && n >= 1 && n <= 6)
+      )
+    );
+
+    // Merge mood logs
+    restored.moodHistory.slice(0, 60).forEach((m, idx) => {
+      const ts = Number(m.timestamp || 0);
+      if (ts <= 0) return;
+      const mKey = `${email}::${ts}`;
+      if (existingMoodKeys.has(mKey)) return;
+      existingMoodKeys.add(mKey);
+      moodLogs.push({
+        id: `bk_m_${docSnap.id}_${idx}_${ts}`,
+        uid,
+        userEmail: email,
+        userName,
+        authProvider,
+        moodKey: String(m.moodKey || ''),
+        emoji: String(m.emoji || '😊'),
+        label: String(m.label || ''),
+        score: Number(m.score || 0),
+        tags: Array.isArray(m.tags) ? m.tags.map(String) : [],
+        note: String(m.note || ''),
+        timestamp: ts,
+      });
+    });
+
+    // Merge stress logs
+    restored.stressHistory.slice(0, 40).forEach((s, idx) => {
+      const ts = Number(s.timestamp || 0);
+      if (ts <= 0) return;
+      const phase = s.phase === 'post' ? 'post' : 'pre';
+      const sKey = `${email}::${phase}::${ts}`;
+      if (existingStressKeys.has(sKey)) return;
+      existingStressKeys.add(sKey);
+      const score = Number(s.score || 0);
+      const safety = Number(s.safety || 0);
+      stressLogs.push({
+        id: `bk_s_${docSnap.id}_${idx}_${ts}`,
+        uid,
+        userEmail: email,
+        userName,
+        authProvider,
+        phase,
+        score,
+        safety,
+        tier: String(s.tier || classifyStressTier(score, safety)),
+        answers: toNumArr(s.answers),
+        needs: toStrArr(s.needs),
+        timestamp: ts,
+      });
+    });
+
+    // Merge UAT feedbacks
+    restored.testFeedbacks.slice(0, 20).forEach((fb, idx) => {
+      const ts = Number(fb.timestamp || 0);
+      if (ts <= 0) return;
+      const fKey = `${email}::uat::${ts}`;
+      if (existingFeedbackKeys.has(fKey)) return;
+      existingFeedbackKeys.add(fKey);
+      feedbacks.push({
+        id: `bk_fb_${docSnap.id}_${idx}_${ts}`,
+        uid,
+        userEmail: email,
+        userName,
+        type: 'uat_feedback',
+        roleOrChannel: String(fb.testerRole || 'ผู้ใช้งาน'),
+        scoreOrUrgency: `${Number(fb.usabilityScore || 0)}/5`,
+        issueType: String(fb.issueType || 'no_issue'),
+        commentOrNote: String(fb.comment || ''),
+        deviceInfo: String(fb.deviceInfo || ''),
+        timestamp: ts,
+      });
+    });
+
+    // Merge referral requests
+    restored.referralRequests.slice(0, 20).forEach((rf, idx) => {
+      const ts = Number(rf.timestamp || 0);
+      if (ts <= 0) return;
+      const rKey = `${email}::ref::${ts}`;
+      if (existingFeedbackKeys.has(rKey)) return;
+      existingFeedbackKeys.add(rKey);
+      feedbacks.push({
+        id: `bk_ref_${docSnap.id}_${idx}_${ts}`,
+        uid,
+        userEmail: email,
+        userName,
+        type: 'referral',
+        roleOrChannel: String(rf.channel || ''),
+        scoreOrUrgency: String(rf.urgency || ''),
+        issueType: 'ขอปรึกษา/ส่งต่อ',
+        commentOrNote: String(rf.note || ''),
+        deviceInfo: '',
+        timestamp: ts,
+      });
+    });
+
+    const existing = usersByEmailMap.get(email);
+    if (!existing) {
+      usersByEmailMap.set(email, {
+        uid,
+        email,
+        name: userName,
+        linkedGmail,
+        authProvider,
+        pdpaAccepted: Boolean(restored.pdpaConsent?.accepted),
+        pdpaAcceptedAt: Number(restored.pdpaConsent?.acceptedAt || 0),
+        pdpaVersion: String(restored.pdpaConsent?.version || '1.0'),
+        deviceType: '',
+        browserType: '',
+        userAgentSummary: '',
+        points: Number(restored.points || 0),
+        healingActivities: Number(restored.healingActivities || 0),
+        journalCount: restored.journalEntries.length,
+        favoriteAffirmationsCount: restored.favoriteAffirmations.length,
+        userNeeds: toStrArr(restored.userNeeds),
+        lastStressTier,
+        dailyPreTestDateKey: String(restored.dailyPreTestDateKey || ''),
+        latestMoodLabel: String(latestMood?.label || ''),
+        latestMoodScore: Number(latestMood?.score || 0),
+        latestMoodAt: Number(latestMood?.timestamp || 0),
+        moodCount,
+        moodAvgScore,
+        preStressScore: preScore,
+        preStressTier: String(restored.stressPre?.tier || ''),
+        preStressSafety: Number(restored.stressPre?.safety || 0),
+        preStressAt: Number(restored.stressPre?.timestamp || 0),
+        preStressAnswers: toNumArr(restored.stressPre?.answers),
+        postStressScore: postScore,
+        postStressTier: String(restored.stressPost?.tier || ''),
+        postStressSafety: Number(restored.stressPost?.safety || 0),
+        postStressAt: Number(restored.stressPost?.timestamp || 0),
+        postStressAnswers: toNumArr(restored.stressPost?.answers),
+        stressDiff,
+        a2PreTotal: Number(restored.assessment2.pre?.total || 0),
+        a2PreMean: Number(restored.assessment2.pre?.mean || 0),
+        a2PreAt: Number(restored.assessment2.pre?.timestamp || 0),
+        a2PreAnswers: toNumArr(restored.assessment2.pre?.answers),
+        a2PostTotal: Number(restored.assessment2.post?.total || 0),
+        a2PostMean: Number(restored.assessment2.post?.mean || 0),
+        a2PostAt: Number(restored.assessment2.post?.timestamp || 0),
+        a2PostAnswers: toNumArr(restored.assessment2.post?.answers),
+        a3Total: Number(restored.assessment3?.total || 0),
+        a3Mean: Number(restored.assessment3?.mean || 0),
+        a3At: Number(restored.assessment3?.timestamp || 0),
+        a3Answers: toNumArr(restored.assessment3?.answers),
+        researchTotal: Number(restored.lastResearchAssessment?.total || 0),
+        researchDate: String(restored.lastResearchAssessment?.date || ''),
+        researchAnswers: toNumArr(restored.lastResearchAssessment?.answers),
+        mindQuestCompletedGames: normalizedMqGames,
+        mindQuestUnlockedStage: getUnlockedStage(normalizedMqGames),
+        mindQuestPuthoCycles: Number(restored.mindQuest.puthoCycles || 0),
+        mindQuestScore: Number(restored.mindQuest.score || 0),
+        mindQuestLastProudText: String(restored.mindQuest.lastProudText || ''),
+        mindQuestLastSelfCare: String(restored.mindQuest.lastSelfCare || ''),
+        challenge21CompletedCount: completedCount,
+        challenge21SkippedCount: skippedCount,
+        challenge21CycleStart: String(restored.challenge21.cycleStartDateKey || ''),
+        challenge21CompletedDates: toStrArr(restored.challenge21.completedDates),
+        weeklyQuestWeeks: normalizeWeeklyQuestWeeks(restored.challenge21.weeklyQuestWeeks),
+        unlockedCert: Boolean(restored.challenge21.unlockedCert),
+        certCompletedDate: String(restored.challenge21.certCompletedDate || ''),
+        preferredMethod: String(restored.preferredMethod || ''),
+        preferredMethodNote: String(restored.preferredMethodNote || ''),
+        lastActiveAt: updatedAtMs,
+        createdAtMs,
+        updatedAtMs,
+      });
+    } else {
+      // Enrich existing record with any missing item-level answers / linkedGmail / counts
+      if (!existing.linkedGmail && linkedGmail) existing.linkedGmail = linkedGmail;
+      if (existing.preStressAnswers.length === 0 && restored.stressPre?.answers?.length) {
+        existing.preStressAnswers = toNumArr(restored.stressPre.answers);
+      }
+      if (existing.postStressAnswers.length === 0 && restored.stressPost?.answers?.length) {
+        existing.postStressAnswers = toNumArr(restored.stressPost.answers);
+      }
+      if (existing.a2PreAnswers.length === 0 && restored.assessment2.pre?.answers?.length) {
+        existing.a2PreAnswers = toNumArr(restored.assessment2.pre.answers);
+        existing.a2PreTotal = Math.max(existing.a2PreTotal, Number(restored.assessment2.pre.total || 0));
+        existing.a2PreMean = existing.a2PreMean || Number(restored.assessment2.pre.mean || 0);
+      }
+      if (existing.a2PostAnswers.length === 0 && restored.assessment2.post?.answers?.length) {
+        existing.a2PostAnswers = toNumArr(restored.assessment2.post.answers);
+        existing.a2PostTotal = Math.max(existing.a2PostTotal, Number(restored.assessment2.post.total || 0));
+        existing.a2PostMean = existing.a2PostMean || Number(restored.assessment2.post.mean || 0);
+      }
+      if (existing.a3Answers.length === 0 && restored.assessment3?.answers?.length) {
+        existing.a3Answers = toNumArr(restored.assessment3.answers);
+        existing.a3Total = Math.max(existing.a3Total, Number(restored.assessment3.total || 0));
+        existing.a3Mean = existing.a3Mean || Number(restored.assessment3.mean || 0);
+      }
+      if (existing.researchAnswers.length === 0 && restored.lastResearchAssessment?.answers?.length) {
+        existing.researchAnswers = toNumArr(restored.lastResearchAssessment.answers);
+        existing.researchTotal = Math.max(
+          existing.researchTotal,
+          Number(restored.lastResearchAssessment.total || 0)
+        );
+      }
+      if (createdAtMs > 0 && (!existing.createdAtMs || createdAtMs < existing.createdAtMs)) {
+        existing.createdAtMs = createdAtMs;
+      }
+      if (updatedAtMs > existing.lastActiveAt) {
+        existing.lastActiveAt = updatedAtMs;
+      }
+      existing.journalCount = Math.max(existing.journalCount, restored.journalEntries.length);
+      existing.favoriteAffirmationsCount = Math.max(
+        existing.favoriteAffirmationsCount,
+        restored.favoriteAffirmations.length
+      );
+    }
+  };
+
+  for (const d of backupDocs) {
+    mergeBackupStateDoc(d);
+  }
+  for (const d of syncedStateDocs) {
+    mergeBackupStateDoc(d);
+  }
+
+  // Strictly logged-in accounts ONLY — zero anonymous/guest events
+  const users = Array.from(usersByEmailMap.values()).filter(
+    (u) => Boolean(u.email) && u.email.includes('@')
+  );
 
   return {
     fetchedAt: Date.now(),
     users: users.sort((a, b) => (b.lastActiveAt || b.updatedAtMs) - (a.lastActiveAt || a.updatedAtMs)),
-    moodLogs: moodLogs.sort((a, b) => b.timestamp - a.timestamp),
-    stressLogs: stressLogs.sort((a, b) => b.timestamp - a.timestamp),
-    assessments: assessments.sort((a, b) => b.timestamp - a.timestamp),
-    feedbacks: feedbacks.sort((a, b) => b.timestamp - a.timestamp),
-    anonEvents,
+    moodLogs: moodLogs
+      .filter((m) => Boolean(m.userEmail) && m.userEmail.includes('@'))
+      .sort((a, b) => b.timestamp - a.timestamp),
+    stressLogs: stressLogs
+      .filter((s) => Boolean(s.userEmail) && s.userEmail.includes('@'))
+      .sort((a, b) => b.timestamp - a.timestamp),
+    assessments: assessments
+      .filter((a) => Boolean(a.userEmail) && a.userEmail.includes('@'))
+      .sort((a, b) => b.timestamp - a.timestamp),
+    feedbacks: feedbacks
+      .filter((f) => Boolean(f.userEmail) && f.userEmail.includes('@'))
+      .sort((a, b) => b.timestamp - a.timestamp),
+    anonEvents: [],
   };
 }
 

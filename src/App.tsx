@@ -40,6 +40,7 @@ import {
   signOutFirebase,
   signOutGmailSyncFirebase,
   subscribeAuth,
+  syncAppAccountAnalyticsToCloud,
   syncAppUserStatsToCloud,
   syncMissingSubcollectionsToCloud,
   testFirestoreConnection,
@@ -276,6 +277,7 @@ export default function App() {
           await task(user.uid);
           if (curState.student.loggedIn) {
             void pushAppAccountBackupToCloud(curState);
+            void syncAppAccountAnalyticsToCloud(curState);
             if (curState.student.linkedGmail) {
               void pushAppStateToSyncedGmailCloud(curState);
             }
@@ -295,6 +297,7 @@ export default function App() {
         setSyncMessage('☁️ กำลังบันทึกข้อมูลและสถิติลงฐานข้อมูล...');
         try {
           await Promise.all([
+            syncAppAccountAnalyticsToCloud(curState),
             syncAppUserStatsToCloud(curState, statFallback?.eventKind ?? 'profile', {
               mood: statFallback?.mood,
               feedback: statFallback?.feedback,
@@ -453,6 +456,7 @@ export default function App() {
           ensureCloudUserProfile(fbUser.uid, merged),
           syncMissingSubcollectionsToCloud(fbUser.uid, cloudState, merged),
           pushAppAccountBackupToCloud(merged),
+          syncAppAccountAnalyticsToCloud(merged),
         ])
           .then(() => {
             setSyncStatus('saved');
@@ -537,10 +541,12 @@ export default function App() {
         appStateRef.current = syncedState;
         setAppState(syncedState);
         persistLocalState(syncedState);
+        void syncAppAccountAnalyticsToCloud(syncedState);
         setSyncStatus('saved');
         setSyncMessage('☁️ ซิงค์ข้อมูลข้ามเครื่องอัปเดตล่าสุดแล้ว');
       } else {
         void pushAppAccountBackupToCloud(candidate);
+        void syncAppAccountAnalyticsToCloud(candidate);
       }
     };
 
@@ -1638,6 +1644,7 @@ export default function App() {
         setSyncStatus('saved');
         setSyncMessage('☁️ ซิงค์ข้อมูลข้ามเครื่องสำเร็จ');
         void pushAppStateToSyncedGmailCloud(merged);
+        void syncAppAccountAnalyticsToCloud(merged);
         void syncAppUserStatsToCloud(merged, 'profile');
         showToast('☁️', `ยินดีต้อนรับกลับมาค่ะ ${merged.student.name}`);
         return null;
@@ -1717,6 +1724,7 @@ export default function App() {
           void pushAppStateToSyncedGmailCloud(targetState);
         }
         Promise.all([
+          syncAppAccountAnalyticsToCloud(targetState),
           syncAppUserStatsToCloud(targetState, 'profile'),
           pushAppAccountBackupToCloud(targetState, backupCredentials),
         ])
