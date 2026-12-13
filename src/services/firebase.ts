@@ -108,8 +108,9 @@ const app = getOrCreateFirebaseApp();
 const USER_NAMED_DB_ID = 'ai-studio-remixremixremixu-624cadad-1cfa-424a-bdb7-859fde40b65e';
 const configuredDbId =
   (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId || USER_NAMED_DB_ID;
-export const db = createResilientFirestore(app, configuredDbId);
+// Initialize Auth before Firestore so Firestore binds the internal Auth token provider immediately
 export const auth = createResilientAuth(app);
+export const db = createResilientFirestore(app, configuredDbId);
 
 // Lazy-initialized Secondary Firebase App: strictly for backoffice / Google Sheets admin portal (/admin)
 let _adminServices: {
@@ -121,8 +122,8 @@ let _adminServices: {
 function getAdminServices() {
   if (!_adminServices) {
     const adminApp = getOrCreateFirebaseApp('bhj-admin-backoffice');
-    const adminDb = createResilientFirestore(adminApp, configuredDbId);
     const adminAuth = createResilientAuth(adminApp);
+    const adminDb = createResilientFirestore(adminApp, configuredDbId);
     _adminServices = { adminApp, adminDb, adminAuth };
   }
   return _adminServices;
@@ -138,8 +139,8 @@ let _syncServices: {
 function getSyncServices() {
   if (!_syncServices) {
     const syncApp = getOrCreateFirebaseApp('bhj-gmail-sync');
-    const syncDb = createResilientFirestore(syncApp, configuredDbId);
     const syncAuth = createResilientAuth(syncApp);
+    const syncDb = createResilientFirestore(syncApp, configuredDbId);
     _syncServices = { syncApp, syncDb, syncAuth };
   }
   return _syncServices;
@@ -383,6 +384,19 @@ export async function consumeAdminRedirectResult(): Promise<{
   const pendingKind = readAdminRedirectKind();
   const wasPending = pendingKind !== null;
   const { adminAuth } = getAdminServices();
+  await adminAuth.authStateReady().catch(() => {});
+
+  // Inside an iframe without a pending redirect, skip getRedirectResult to avoid benign
+  // auth/operation-not-supported-in-this-environment errors on mount.
+  if (!wasPending && isRunningInsideIframe()) {
+    return {
+      user: adminAuth.currentUser,
+      hasSheetsAccess: Boolean(getWorkspaceSheetsAccessToken()),
+      wasPending: false,
+      redirectBlockedOrEmpty: false,
+    };
+  }
+
   try {
     const cred = await getRedirectResult(adminAuth, browserPopupRedirectResolver);
     clearAdminRedirectPending();
@@ -407,6 +421,15 @@ export async function consumeAdminRedirectResult(): Promise<{
     };
   } catch (err) {
     clearAdminRedirectPending();
+    // Ignore benign redirect probe failures when no redirect flow was actually initiated
+    if (!wasPending) {
+      return {
+        user: adminAuth.currentUser,
+        hasSheetsAccess: Boolean(getWorkspaceSheetsAccessToken()),
+        wasPending: false,
+        redirectBlockedOrEmpty: false,
+      };
+    }
     throw err;
   }
 }
@@ -1401,7 +1424,8 @@ export interface AdminAuthCheckResult {
 }
 
 export async function checkIsAuthorizedAdminDetailed(
-  user: User | null
+  user: User | null,
+  options?: { forceTokenRefresh?: boolean }
 ): Promise<AdminAuthCheckResult> {
   const rawEmail =
     user?.email || user?.providerData?.find((provider) => Boolean(provider?.email))?.email || '';
@@ -1426,9 +1450,12 @@ export async function checkIsAuthorizedAdminDetailed(
     };
   }
   try {
-    // Force-refresh ID token so Firestore adminDb always evaluates rules with the active Gmail JWT
-    await user.getIdToken(true).catch(() => {});
-    const { adminDb } = getAdminServices();
+    const { adminAuth, adminDb } = getAdminServices();
+    await adminAuth.authStateReady().catch(() => {});
+    if (options?.forceTokenRefresh !== false) {
+      // Force-refresh ID token so Firestore adminDb evaluates rules with the active Gmail JWT
+      await user.getIdToken(true).catch(() => {});
+    }
     const docRef = doc(adminDb, 'adminEmails', docId);
     let snap;
     try {
@@ -1478,8 +1505,11 @@ export async function checkIsAuthorizedAdminDetailed(
   }
 }
 
-export async function checkIsAuthorizedAdmin(user: User | null): Promise<boolean> {
-  const result = await checkIsAuthorizedAdminDetailed(user);
+export async function checkIsAuthorizedAdmin(
+  user: User | null,
+  options?: { forceTokenRefresh?: boolean }
+): Promise<boolean> {
+  const result = await checkIsAuthorizedAdminDetailed(user, options);
   return result.authorized;
 }
 
@@ -2943,7 +2973,9 @@ export async function fetchAllFirebaseBackofficeData(): Promise<FirebaseBackoffi
   if (!adminAuth.currentUser) {
     throw new Error('กรุณาเข้าสู่ระบบผู้ดูแลก่อนดึงข้อมูลจาก Firebase ค่ะ');
   }
-  const authorized = await checkIsAuthorizedAdmin(adminAuth.currentUser);
+  const authorized = await checkIsAuthorizedAdmin(adminAuth.currentUser, {
+    forceTokenRefresh: false,
+  });
   if (!authorized) {
     throw new Error('บัญชีนี้ยังไม่อยู่ในรายชื่อผู้มีสิทธิ์เข้าถึงข้อมูลสถิติในระบบ Firebase ค่ะ');
   }

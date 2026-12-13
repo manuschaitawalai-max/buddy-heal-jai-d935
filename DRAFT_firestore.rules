@@ -744,7 +744,7 @@ service cloud.firestore {
       allow update: if isValidId(emailDocId) &&
         isAdmin() &&
         isValidAdminEmailEntry(incoming(), emailDocId) &&
-        incoming().email == existing().email &&
+        incoming().email.lower() == existing().email.lower() &&
         incoming().active == true &&
         incoming().createdAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['addedBy', 'active', 'createdAt']);

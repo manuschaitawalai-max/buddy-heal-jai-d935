@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User as FirebaseUser } from 'firebase/auth';
 import {
   Activity,
@@ -76,6 +76,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
   const [authCheckResult, setAuthCheckResult] = useState<AdminAuthCheckResult | null>(null);
   const [recheckingAuth, setRecheckingAuth] = useState(false);
   const [hasSheetsToken, setHasSheetsToken] = useState(false);
+  const authCheckSeqRef = useRef(0);
 
   const [loadingData, setLoadingData] = useState(false);
   const [syncingSheets, setSyncingSheets] = useState(false);
@@ -168,6 +169,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
 
     const applyAuthenticatedUser = (user: FirebaseUser | null, toastOnSuccess = false) => {
       if (!active) return;
+      const reqSeq = ++authCheckSeqRef.current;
       setAuthUser(user);
       setHasSheetsToken(Boolean(getWorkspaceSheetsAccessToken()));
       if (!user) {
@@ -179,7 +181,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
       }
       setAuthChecking(true);
       void checkIsAuthorizedAdminDetailed(user).then((result) => {
-        if (!active) return;
+        if (!active || authCheckSeqRef.current !== reqSeq) return;
         setAuthCheckResult(result);
         setIsAuthorized(result.authorized);
         setAuthChecking(false);
@@ -261,6 +263,12 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
     if (raw.includes('auth/unauthorized-domain')) {
       return 'โดเมนนี้ยังไม่ได้รับอนุญาตให้ล็อกอิน Google กรุณาเปิดผ่านลิงก์แอปหลักของระบบค่ะ';
     }
+    if (raw.includes('auth/operation-not-supported-in-this-environment')) {
+      return 'เบราว์เซอร์หรือโหมดนี้ไม่รองรับการล็อกอิน Google แบบเปลี่ยนหน้า กรุณาเปิดลิงก์ใน Google Chrome หรือ Safari โดยตรงค่ะ';
+    }
+    if (raw.includes('auth/network-request-failed')) {
+      return 'การเชื่อมต่ออินเทอร์เน็ตขัดข้อง กรุณาตรวจสอบสัญญาณแล้วลองใหม่อีกครั้งค่ะ';
+    }
     if (raw.includes('access_denied')) {
       return 'บัญชีนี้ยังไม่ได้รับอนุญาตสิทธิ์เชื่อมต่อ Google Sheets โดยตรง (หากเป็นแอดมินที่เพิ่งเพิ่ม ยังสามารถดูสถิติ ดาวน์โหลด CSV/TSV และจัดการแอดมินได้ทันที ส่วนการเขียน Google Sheets โดยตรงต้องให้เจ้าของโปรเจกต์เพิ่ม Gmail นี้ใน OAuth Test Users ก่อนค่ะ)';
     }
@@ -290,14 +298,18 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
 
   const handleGoogleAdminSignIn = async (preferRedirect = false) => {
     setErrorBanner(null);
+    const reqSeq = ++authCheckSeqRef.current;
     try {
       const res = await signInAdminWithGoogle({ preferRedirect });
       if ('redirected' in res && res.redirected) {
         return;
       }
+      if (authCheckSeqRef.current !== reqSeq) return;
       setAuthUser(res.user);
       setHasSheetsToken(res.hasSheetsAccess);
+      setAuthChecking(true);
       const result = await checkIsAuthorizedAdminDetailed(res.user);
+      if (authCheckSeqRef.current !== reqSeq) return;
       setAuthCheckResult(result);
       setIsAuthorized(result.authorized);
       setAuthChecking(false);
@@ -314,10 +326,12 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
 
   const handleRecheckAuthorization = async () => {
     if (!authUser) return;
+    const reqSeq = ++authCheckSeqRef.current;
     setRecheckingAuth(true);
     setErrorBanner(null);
     try {
       const result = await checkIsAuthorizedAdminDetailed(authUser);
+      if (authCheckSeqRef.current !== reqSeq) return;
       setAuthCheckResult(result);
       setIsAuthorized(result.authorized);
       if (result.authorized) {
@@ -344,10 +358,12 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
   };
 
   const handleAdminSignOut = async () => {
+    authCheckSeqRef.current += 1;
     clearWorkspaceSheetsAccessToken();
     await signOutAdminFirebase();
     setHasSheetsToken(false);
     setIsAuthorized(false);
+    setAuthCheckResult(null);
     setWorkbook(null);
     onToast('👋', 'ออกจากระบบหลังบ้านเรียบร้อยแล้ว');
   };

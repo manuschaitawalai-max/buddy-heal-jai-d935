@@ -1,5 +1,3 @@
-import React from 'react';
-
 export function HeaderNurseCloudSvg({ className = 'w-8 h-8' }: { className?: string }) {
   return (
     <svg viewBox="0 0 64 64" className={className} aria-hidden="true">

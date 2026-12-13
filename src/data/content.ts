@@ -1,4 +1,4 @@
-import type { AffirmationCategory, AffirmationItem, MoodKey, ViewName } from '../types/app';
+import type { AffirmationItem, MoodKey, ViewName } from '../types/app';
 
 export interface MoodMetadata {
   emoji: string;
