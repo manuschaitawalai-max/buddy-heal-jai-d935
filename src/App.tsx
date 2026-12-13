@@ -611,6 +611,10 @@ export default function App() {
         void syncWithFirebaseUser(auth.currentUser);
       }
     };
+    const handleFirstTouchUnlock = () => {
+      if (!appStateRef.current.soundEnabled) return;
+      soundEngine.unlock();
+    };
     const handleGlobalClick = (e: MouseEvent) => {
       if (!appStateRef.current.soundEnabled) return;
       const target = e.target as HTMLElement | null;
@@ -638,6 +642,8 @@ export default function App() {
     window.addEventListener('online', handleOnline);
     window.addEventListener('popstate', handleRouteChange);
     window.addEventListener('hashchange', handleRouteChange);
+    document.addEventListener('touchstart', handleFirstTouchUnlock, { capture: true, passive: true });
+    document.addEventListener('pointerdown', handleFirstTouchUnlock, { capture: true, passive: true });
     document.addEventListener('click', handleGlobalClick);
 
     if (!isAdminRouteRef.current) {
@@ -650,6 +656,8 @@ export default function App() {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('popstate', handleRouteChange);
       window.removeEventListener('hashchange', handleRouteChange);
+      document.removeEventListener('touchstart', handleFirstTouchUnlock, true);
+      document.removeEventListener('pointerdown', handleFirstTouchUnlock, true);
       document.removeEventListener('click', handleGlobalClick);
     };
   }, [syncWithFirebaseUser]);

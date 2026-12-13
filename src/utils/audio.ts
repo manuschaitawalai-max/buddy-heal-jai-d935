@@ -1,5 +1,137 @@
 export type AmbientMode = 'rain' | 'breeze' | 'chime';
 
+type UiSoundKind = 'click' | 'pageTurn' | 'chime';
+
+interface NavigatorWithAudioSession extends Navigator {
+  audioSession?: {
+    type?: string;
+  };
+}
+
+function isLikelyIosDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  if (/iPad|iPhone|iPod/i.test(ua)) return true;
+  // iPadOS 13+ reports Macintosh with multi-touch
+  return /Macintosh/i.test(ua) && typeof navigator.maxTouchPoints === 'number' && navigator.maxTouchPoints > 1;
+}
+
+function encodeMonoWavUrl(samples: Float32Array, sampleRate: number): string {
+  const dataBytes = samples.length * 2;
+  const buffer = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(buffer);
+
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataBytes, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, dataBytes, true);
+
+  let offset = 44;
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    offset += 2;
+  }
+
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return `data:audio/wav;base64,${btoa(binary)}`;
+}
+
+function buildUiSoundWavUrl(kind: UiSoundKind): string {
+  const sampleRate = 22050;
+
+  if (kind === 'click') {
+    const duration = 0.065;
+    const len = Math.floor(sampleRate * duration);
+    const out = new Float32Array(len);
+    let phase = 0;
+    let phase2 = 0;
+    for (let i = 0; i < len; i++) {
+      const t = i / sampleRate;
+      const progress = t / duration;
+      const freq = 740 * Math.pow(1040 / 740, Math.min(1, t / 0.045));
+      phase += (2 * Math.PI * freq) / sampleRate;
+      phase2 += (2 * Math.PI * freq * 2) / sampleRate;
+      const attack = Math.min(1, t / 0.005);
+      const decay = Math.exp(-progress * 5.2);
+      const tailFade = i > len - 60 ? (len - i) / 60 : 1;
+      const wave = Math.sin(phase) * 0.85 + Math.sin(phase2) * 0.15;
+      out[i] = wave * attack * decay * tailFade * 0.28;
+    }
+    return encodeMonoWavUrl(out, sampleRate);
+  }
+
+  if (kind === 'pageTurn') {
+    const duration = 0.21;
+    const len = Math.floor(sampleRate * duration);
+    const out = new Float32Array(len);
+    const notes = [
+      { freq: 523.25, start: 0, dur: 0.095, amp: 0.22 },
+      { freq: 659.25, start: 0.055, dur: 0.145, amp: 0.2 },
+    ];
+    for (const n of notes) {
+      const startIdx = Math.floor(n.start * sampleRate);
+      const noteLen = Math.floor(n.dur * sampleRate);
+      let phase = 0;
+      for (let j = 0; j < noteLen && startIdx + j < len; j++) {
+        const t = j / sampleRate;
+        const p = t / n.dur;
+        const freq = n.freq * (1 + 0.04 * p);
+        phase += (2 * Math.PI * freq) / sampleRate;
+        const attack = Math.min(1, t / 0.009);
+        const decay = Math.exp(-p * 4.4);
+        const tri = (2 / Math.PI) * Math.asin(Math.sin(phase));
+        const tone = tri * 0.55 + Math.sin(phase) * 0.45;
+        out[startIdx + j] += tone * attack * decay * n.amp;
+      }
+    }
+    return encodeMonoWavUrl(out, sampleRate);
+  }
+
+  // chime
+  const duration = 0.27;
+  const len = Math.floor(sampleRate * duration);
+  const out = new Float32Array(len);
+  const notes = [
+    { freq: 620, start: 0, dur: 0.16, amp: 0.22 },
+    { freq: 780, start: 0.08, dur: 0.18, amp: 0.2 },
+  ];
+  for (const n of notes) {
+    const startIdx = Math.floor(n.start * sampleRate);
+    const noteLen = Math.floor(n.dur * sampleRate);
+    let phase = 0;
+    for (let j = 0; j < noteLen && startIdx + j < len; j++) {
+      const t = j / sampleRate;
+      const p = t / n.dur;
+      const freq = n.freq * (1 + 0.2 * p);
+      phase += (2 * Math.PI * freq) / sampleRate;
+      const attack = Math.min(1, t / 0.008);
+      const decay = Math.exp(-p * 4.2);
+      out[startIdx + j] += Math.sin(phase) * attack * decay * n.amp;
+    }
+  }
+  return encodeMonoWavUrl(out, sampleRate);
+}
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private ambientInterval: number | null = null;
@@ -7,10 +139,70 @@ class SoundEngine {
   private activeSources: AudioScheduledSourceNode[] = [];
   private masterAmbientGain: GainNode | null = null;
   private lastUiSoundAt = 0;
+  private htmlPools: Partial<Record<UiSoundKind, HTMLAudioElement[]>> = {};
+  private htmlPoolIdx: Record<UiSoundKind, number> = { click: 0, pageTurn: 0, chime: 0 };
+  private audioSessionConfigured = false;
   public ambientMode: AmbientMode | null = null;
+
+  private configureAudioSession(): void {
+    if (this.audioSessionConfigured || typeof navigator === 'undefined') return;
+    this.audioSessionConfigured = true;
+    try {
+      const nav = navigator as NavigatorWithAudioSession;
+      if (nav.audioSession && 'type' in nav.audioSession) {
+        // Routes Web Audio through Media volume on iOS 17+ Safari even if hardware mute switch is on
+        nav.audioSession.type = 'playback';
+      }
+    } catch {
+      // Unsupported browser
+    }
+  }
+
+  private getHtmlAudioPool(kind: UiSoundKind): HTMLAudioElement[] {
+    if (typeof window === 'undefined' || typeof Audio === 'undefined') return [];
+    const existing = this.htmlPools[kind];
+    if (existing) return existing;
+
+    const url = buildUiSoundWavUrl(kind);
+    const poolSize = kind === 'click' ? 3 : 2;
+    const pool: HTMLAudioElement[] = [];
+    for (let i = 0; i < poolSize; i++) {
+      const el = new Audio(url);
+      el.preload = 'auto';
+      el.volume = 1;
+      el.setAttribute('playsinline', 'true');
+      (el as HTMLAudioElement & { playsInline?: boolean }).playsInline = true;
+      pool.push(el);
+    }
+    this.htmlPools[kind] = pool;
+    return pool;
+  }
+
+  private playHtmlWav(kind: UiSoundKind): boolean {
+    try {
+      const pool = this.getHtmlAudioPool(kind);
+      if (pool.length === 0) return false;
+      const idx = this.htmlPoolIdx[kind] % pool.length;
+      this.htmlPoolIdx[kind] = idx + 1;
+      const el = pool[idx];
+      try {
+        el.currentTime = 0;
+      } catch {
+        // Ignore seek error before metadata loads
+      }
+      const p = el.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {});
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
 
   private ensureCtx(): AudioContext | null {
     if (typeof window === 'undefined') return null;
+    this.configureAudioSession();
     if (!this.ctx) {
       const AudioCtx =
         window.AudioContext ||
@@ -18,10 +210,61 @@ class SoundEngine {
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
     }
-    if (this.ctx.state === 'suspended') {
+    if (this.ctx.state !== 'running') {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
+  }
+
+  private runWithRunningCtx(fn: (ctx: AudioContext) => void, onFallback?: () => void): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) {
+      onFallback?.();
+      return;
+    }
+    if (ctx.state === 'running') {
+      fn(ctx);
+      return;
+    }
+    ctx
+      .resume()
+      .then(() => {
+        if (ctx.state === 'running') {
+          fn(ctx);
+        } else {
+          onFallback?.();
+        }
+      })
+      .catch(() => {
+        onFallback?.();
+      });
+  }
+
+  public unlock(): void {
+    if (typeof window === 'undefined') return;
+    this.configureAudioSession();
+    try {
+      const ctx = this.ensureCtx();
+      if (ctx) {
+        if (ctx.state !== 'running') {
+          ctx.resume().catch(() => {});
+        }
+        // Play a 1-sample silent buffer to unlock iOS/Android WebKit audio pipeline on first touch
+        const buf = ctx.createBuffer(1, 1, 22050);
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(ctx.destination);
+        src.start(0);
+      }
+    } catch {
+      // Ignore unlock errors
+    }
+
+    // Pre-build HTMLAudio WAV pool for iOS so click/page-turn playback is instant on tap
+    if (isLikelyIosDevice()) {
+      this.getHtmlAudioPool('click');
+      this.getHtmlAudioPool('pageTurn');
+    }
   }
 
   private createPinkNoiseBuffer(ctx: AudioContext, durationSec = 6, warmth = 0.6): AudioBuffer {
@@ -74,24 +317,25 @@ class SoundEngine {
     freq = 520,
     type: OscillatorType = 'sine',
     duration = 0.14,
-    gainVal = 0.08
+    gainVal = 0.11
   ): void {
     if (!soundEnabled) return;
     try {
-      const ctx = this.ensureCtx();
-      if (!ctx) return;
       this.lastUiSoundAt = performance.now();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = type;
-      osc.frequency.setValueAtTime(freq, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(freq * 1.25, ctx.currentTime + duration);
-      gain.gain.setValueAtTime(gainVal, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + duration);
+      this.runWithRunningCtx((ctx) => {
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now);
+        osc.frequency.exponentialRampToValueAtTime(freq * 1.25, now + duration);
+        gain.gain.setValueAtTime(Math.max(0.001, gainVal), now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + duration + 0.01);
+      });
     } catch {
       // Ignore audio errors if blocked by browser autoplay policy
     }
@@ -100,71 +344,145 @@ class SoundEngine {
   public playChime(soundEnabled: boolean): void {
     if (!soundEnabled) return;
     this.lastUiSoundAt = performance.now();
-    this.playTone(true, 620, 'triangle', 0.16, 0.08);
-    window.setTimeout(() => {
-      this.playTone(true, 780, 'sine', 0.18, 0.07);
-    }, 80);
+    if (isLikelyIosDevice()) {
+      this.playHtmlWav('chime');
+      return;
+    }
+    try {
+      const ctx = this.ensureCtx();
+      if (!ctx) {
+        this.playHtmlWav('chime');
+        return;
+      }
+      this.runWithRunningCtx((runningCtx) => {
+        const now = runningCtx.currentTime;
+        const notes = [
+          { freq: 620, delay: 0, dur: 0.16, peak: 0.13, type: 'triangle' as OscillatorType },
+          { freq: 780, delay: 0.08, dur: 0.18, peak: 0.12, type: 'sine' as OscillatorType },
+        ];
+        for (const n of notes) {
+          const osc = runningCtx.createOscillator();
+          const gain = runningCtx.createGain();
+          osc.type = n.type;
+          osc.frequency.setValueAtTime(n.freq, now + n.delay);
+          osc.frequency.exponentialRampToValueAtTime(n.freq * 1.2, now + n.delay + n.dur);
+          gain.gain.setValueAtTime(0.0001, now + n.delay);
+          gain.gain.linearRampToValueAtTime(n.peak, now + n.delay + 0.008);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + n.delay + n.dur);
+          osc.connect(gain);
+          gain.connect(runningCtx.destination);
+          osc.start(now + n.delay);
+          osc.stop(now + n.delay + n.dur + 0.01);
+        }
+      }, () => {
+        this.playHtmlWav('chime');
+      });
+    } catch {
+      this.playHtmlWav('chime');
+    }
   }
 
   public playClick(soundEnabled: boolean, force = false): void {
     if (!soundEnabled) return;
     const nowMs = performance.now();
-    if (!force && nowMs - this.lastUiSoundAt < 120) return;
+    if (!force && nowMs - this.lastUiSoundAt < 110) return;
+    this.lastUiSoundAt = nowMs;
+
+    // On iPhone/iPad (Safari, Chrome iOS, LINE iOS), HTMLAudio WAV routes via Media volume
+    // so clicks are audible even when the hardware silent switch is toggled on.
+    if (isLikelyIosDevice()) {
+      this.playHtmlWav('click');
+      return;
+    }
+
     try {
       const ctx = this.ensureCtx();
-      if (!ctx) return;
-      this.lastUiSoundAt = nowMs;
-      const now = ctx.currentTime;
+      if (!ctx) {
+        this.playHtmlWav('click');
+        return;
+      }
+      this.runWithRunningCtx((runningCtx) => {
+        const now = runningCtx.currentTime;
+        const osc = runningCtx.createOscillator();
+        const osc2 = runningCtx.createOscillator();
+        const gain = runningCtx.createGain();
+        const gain2 = runningCtx.createGain();
 
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(680, now);
-      osc.frequency.exponentialRampToValueAtTime(860, now + 0.042);
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(740, now);
+        osc.frequency.exponentialRampToValueAtTime(1040, now + 0.045);
 
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(0.045, now + 0.006);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.052);
+        osc2.type = 'triangle';
+        osc2.frequency.setValueAtTime(1480, now);
+        osc2.frequency.exponentialRampToValueAtTime(1880, now + 0.035);
 
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.056);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(0.16, now + 0.005);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.062);
+
+        gain2.gain.setValueAtTime(0.0001, now);
+        gain2.gain.linearRampToValueAtTime(0.03, now + 0.004);
+        gain2.gain.exponentialRampToValueAtTime(0.0001, now + 0.04);
+
+        osc.connect(gain);
+        osc2.connect(gain2);
+        gain.connect(runningCtx.destination);
+        gain2.connect(runningCtx.destination);
+
+        osc.start(now);
+        osc2.start(now);
+        osc.stop(now + 0.068);
+        osc2.stop(now + 0.046);
+      }, () => {
+        this.playHtmlWav('click');
+      });
     } catch {
-      // Ignore audio errors
+      this.playHtmlWav('click');
     }
   }
 
   public playPageTurn(soundEnabled: boolean): void {
     if (!soundEnabled) return;
+    this.lastUiSoundAt = performance.now();
+
+    if (isLikelyIosDevice()) {
+      this.playHtmlWav('pageTurn');
+      return;
+    }
+
     try {
       const ctx = this.ensureCtx();
-      if (!ctx) return;
-      this.lastUiSoundAt = performance.now();
-      const now = ctx.currentTime;
-
-      const notes = [
-        { freq: 523.25, delay: 0, dur: 0.09, peak: 0.045 },
-        { freq: 659.25, delay: 0.05, dur: 0.13, peak: 0.04 },
-      ];
-      for (const n of notes) {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(n.freq, now + n.delay);
-        osc.frequency.exponentialRampToValueAtTime(n.freq * 1.04, now + n.delay + n.dur);
-
-        gain.gain.setValueAtTime(0.0001, now + n.delay);
-        gain.gain.linearRampToValueAtTime(n.peak, now + n.delay + 0.01);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + n.delay + n.dur);
-
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now + n.delay);
-        osc.stop(now + n.delay + n.dur + 0.01);
+      if (!ctx) {
+        this.playHtmlWav('pageTurn');
+        return;
       }
+      this.runWithRunningCtx((runningCtx) => {
+        const now = runningCtx.currentTime;
+        const notes = [
+          { freq: 523.25, delay: 0, dur: 0.095, peak: 0.14 },
+          { freq: 659.25, delay: 0.055, dur: 0.14, peak: 0.13 },
+        ];
+        for (const n of notes) {
+          const osc = runningCtx.createOscillator();
+          const gain = runningCtx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(n.freq, now + n.delay);
+          osc.frequency.exponentialRampToValueAtTime(n.freq * 1.04, now + n.delay + n.dur);
+
+          gain.gain.setValueAtTime(0.0001, now + n.delay);
+          gain.gain.linearRampToValueAtTime(n.peak, now + n.delay + 0.01);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + n.delay + n.dur);
+
+          osc.connect(gain);
+          gain.connect(runningCtx.destination);
+          osc.start(now + n.delay);
+          osc.stop(now + n.delay + n.dur + 0.012);
+        }
+      }, () => {
+        this.playHtmlWav('pageTurn');
+      });
     } catch {
-      // Ignore audio errors
+      this.playHtmlWav('pageTurn');
     }
   }
 
