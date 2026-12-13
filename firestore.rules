@@ -1,0 +1,783 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Security Primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && (
+        request.auth.token.email_verified == true ||
+        request.auth.token.firebase.sign_in_provider == 'password'
+      );
+    }
+
+    function isPrimaryAdmin() {
+      return request.auth != null &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email is string && (
+          request.auth.token.email.lower() == '15032549molly@gmail.com' ||
+          request.auth.token.email.lower() == 'manuschaitawalai@gmail.com'
+        );
+    }
+
+    function isAdmin() {
+      return isPrimaryAdmin() || (
+        request.auth != null &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email is string &&
+        request.auth.token.email.size() > 0 &&
+        exists(/databases/$(database)/documents/adminEmails/$(request.auth.token.email.lower().replace('[^a-z0-9]', '_')))
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function isValidBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidCompletedGamesList(arr) {
+      return arr is list && arr.size() <= 6 && (arr.size() == 0 || arr[0] is number);
+    }
+
+    function isValidTagsList(arr) {
+      return arr is list && arr.size() <= 8 && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 60));
+    }
+
+    function isValidNeedsList(arr) {
+      return arr is list && arr.size() <= 6 && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 40));
+    }
+
+    function isValidAnswersList(arr) {
+      return arr is list && arr.size() >= 1 && arr.size() <= 12 && arr[0] is number;
+    }
+
+    function isValidWeeklyQuestWeeksList(arr) {
+      return arr is list && arr.size() <= 3 && (arr.size() == 0 || arr[0] is number);
+    }
+
+    // Entity Validation Blueprints
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'email', 'name', 'points', 'healingActivities',
+          'soundEnabled', 'mindQuestCompletedGames', 'mindQuestPuthoCycles',
+          'mindQuestUnlockedStage', 'challenge21SelectedDay', 'unlockedCert',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'email', 'name', 'studentId', 'year', 'ward',
+          'pdpaAccepted', 'pdpaAcceptedAt', 'pdpaVersion', 'userNeeds', 'lastStressTier',
+          'points', 'healingActivities', 'soundEnabled',
+          'mindQuestCompletedGames', 'mindQuestPuthoCycles',
+          'mindQuestUnlockedStage', 'mindQuestScore', 'mindQuestLastProudText',
+          'mindQuestLastSelfCare', 'challenge21SelectedDay', 'challenge21CycleStart',
+          'weeklyQuestWeeks', 'unlockedCert', 'certCompletedDate', 'preferredMethod',
+          'preferredMethodNote',
+          'authProvider', 'deviceType', 'browserType', 'userAgentSummary',
+          'dailyPreTestDateKey', 'latestMoodLabel', 'latestMoodScore', 'latestMoodAt',
+          'moodCount', 'moodAvgScore',
+          'preStressScore', 'preStressTier', 'preStressAt',
+          'postStressScore', 'postStressTier', 'postStressAt',
+          'stressDiff', 'a2PreTotal', 'a2PostTotal', 'a3Total', 'researchTotal',
+          'lastActiveAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId == userId &&
+        isValidId(data.ownerId) &&
+        isValidBoundedString(data.email, 0, 120) &&
+        isValidBoundedString(data.name, 1, 120) &&
+        (!('studentId' in data) || isValidBoundedString(data.studentId, 0, 40)) &&
+        (!('year' in data) || isValidBoundedString(data.year, 0, 40)) &&
+        (!('ward' in data) || isValidBoundedString(data.ward, 0, 100)) &&
+        (!('pdpaAccepted' in data) || data.pdpaAccepted is bool) &&
+        (!('pdpaAcceptedAt' in data) || (data.pdpaAcceptedAt is number && data.pdpaAcceptedAt >= 0)) &&
+        (!('pdpaVersion' in data) || isValidBoundedString(data.pdpaVersion, 0, 20)) &&
+        (!('userNeeds' in data) || isValidNeedsList(data.userNeeds)) &&
+        (!('lastStressTier' in data) || data.lastStressTier in ['normal', 'moderate', 'high', '']) &&
+        data.points is number && data.points >= 0 && data.points <= 1000000 &&
+        data.healingActivities is number && data.healingActivities >= 0 && data.healingActivities <= 100000 &&
+        data.soundEnabled is bool &&
+        isValidCompletedGamesList(data.mindQuestCompletedGames) &&
+        data.mindQuestPuthoCycles is number && data.mindQuestPuthoCycles >= 0 && data.mindQuestPuthoCycles <= 10000 &&
+        data.mindQuestUnlockedStage is number && data.mindQuestUnlockedStage >= 1 && data.mindQuestUnlockedStage <= 3 &&
+        (!('mindQuestScore' in data) || (data.mindQuestScore is number && data.mindQuestScore >= 0 && data.mindQuestScore <= 1000000)) &&
+        (!('mindQuestLastProudText' in data) || isValidBoundedString(data.mindQuestLastProudText, 0, 1000)) &&
+        (!('mindQuestLastSelfCare' in data) || isValidBoundedString(data.mindQuestLastSelfCare, 0, 200)) &&
+        data.challenge21SelectedDay is number && data.challenge21SelectedDay >= 1 && data.challenge21SelectedDay <= 21 &&
+        (!('challenge21CycleStart' in data) || isValidBoundedString(data.challenge21CycleStart, 0, 20)) &&
+        (!('weeklyQuestWeeks' in data) || isValidWeeklyQuestWeeksList(data.weeklyQuestWeeks)) &&
+        data.unlockedCert is bool &&
+        (!('certCompletedDate' in data) || isValidBoundedString(data.certCompletedDate, 0, 60)) &&
+        (!('preferredMethod' in data) || isValidBoundedString(data.preferredMethod, 0, 160)) &&
+        (!('preferredMethodNote' in data) || isValidBoundedString(data.preferredMethodNote, 0, 500)) &&
+        (!('authProvider' in data) || isValidBoundedString(data.authProvider, 0, 20)) &&
+        (!('deviceType' in data) || isValidBoundedString(data.deviceType, 0, 40)) &&
+        (!('browserType' in data) || isValidBoundedString(data.browserType, 0, 40)) &&
+        (!('userAgentSummary' in data) || isValidBoundedString(data.userAgentSummary, 0, 120)) &&
+        (!('dailyPreTestDateKey' in data) || isValidBoundedString(data.dailyPreTestDateKey, 0, 20)) &&
+        (!('latestMoodLabel' in data) || isValidBoundedString(data.latestMoodLabel, 0, 60)) &&
+        (!('latestMoodScore' in data) || (data.latestMoodScore is number && data.latestMoodScore >= 0 && data.latestMoodScore <= 5)) &&
+        (!('latestMoodAt' in data) || (data.latestMoodAt is number && data.latestMoodAt >= 0)) &&
+        (!('moodCount' in data) || (data.moodCount is number && data.moodCount >= 0 && data.moodCount <= 10000)) &&
+        (!('moodAvgScore' in data) || (data.moodAvgScore is number && data.moodAvgScore >= 0 && data.moodAvgScore <= 5)) &&
+        (!('preStressScore' in data) || (data.preStressScore is number && data.preStressScore >= -1 && data.preStressScore <= 40)) &&
+        (!('preStressTier' in data) || isValidBoundedString(data.preStressTier, 0, 20)) &&
+        (!('preStressAt' in data) || (data.preStressAt is number && data.preStressAt >= 0)) &&
+        (!('postStressScore' in data) || (data.postStressScore is number && data.postStressScore >= -1 && data.postStressScore <= 40)) &&
+        (!('postStressTier' in data) || isValidBoundedString(data.postStressTier, 0, 20)) &&
+        (!('postStressAt' in data) || (data.postStressAt is number && data.postStressAt >= 0)) &&
+        (!('stressDiff' in data) || (data.stressDiff is number && data.stressDiff >= -40 && data.stressDiff <= 40)) &&
+        (!('a2PreTotal' in data) || (data.a2PreTotal is number && data.a2PreTotal >= 0 && data.a2PreTotal <= 100)) &&
+        (!('a2PostTotal' in data) || (data.a2PostTotal is number && data.a2PostTotal >= 0 && data.a2PostTotal <= 100)) &&
+        (!('a3Total' in data) || (data.a3Total is number && data.a3Total >= 0 && data.a3Total <= 100)) &&
+        (!('researchTotal' in data) || (data.researchTotal is number && data.researchTotal >= 0 && data.researchTotal <= 100)) &&
+        (!('lastActiveAt' in data) || (data.lastActiveAt is number && data.lastActiveAt >= 0)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMoodEntry(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'moodKey', 'emoji', 'label', 'score', 'tags', 'note', 'timestamp', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'moodKey', 'emoji', 'label', 'score', 'tags', 'note', 'timestamp', 'createdAt'
+        ]) &&
+        data.ownerId == userId &&
+        isValidId(data.ownerId) &&
+        data.moodKey in ['happy', 'cheerful', 'relaxed', 'neutral', 'sad', 'heartbroken', 'stressed', 'exhausted'] &&
+        isValidBoundedString(data.emoji, 1, 16) &&
+        isValidBoundedString(data.label, 1, 60) &&
+        data.score is number && data.score >= 1 && data.score <= 5 &&
+        isValidTagsList(data.tags) &&
+        isValidBoundedString(data.note, 0, 1000) &&
+        data.timestamp is number && data.timestamp > 0 &&
+        data.createdAt == request.time;
+    }
+
+    function isValidChallengeDay(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'day', 'status', 'dateKey', 'activity', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'day', 'status', 'dateKey', 'activity', 'updatedAt'
+        ]) &&
+        data.ownerId == userId &&
+        isValidId(data.ownerId) &&
+        data.day is number && data.day >= 1 && data.day <= 21 &&
+        data.status in ['completed', 'skipped', 'pending'] &&
+        isValidBoundedString(data.dateKey, 0, 20) &&
+        isValidBoundedString(data.activity, 0, 120) &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidJournalEntry(data, userId) {
+      return data.keys().hasAll(['ownerId', 'text', 'timestamp', 'createdAt']) &&
+        data.keys().hasOnly(['ownerId', 'text', 'timestamp', 'createdAt']) &&
+        data.ownerId == userId &&
+        isValidId(data.ownerId) &&
+        isValidBoundedString(data.text, 1, 3000) &&
+        data.timestamp is number && data.timestamp > 0 &&
+        data.createdAt == request.time;
+    }
+
+    function isValidAffirmationEntry(data, userId) {
+      return data.keys().hasAll(['ownerId', 'emoji', 'text', 'category', 'createdAt']) &&
+        data.keys().hasOnly(['ownerId', 'emoji', 'text', 'category', 'createdAt']) &&
+        data.ownerId == userId &&
+        isValidId(data.ownerId) &&
+        isValidBoundedString(data.emoji, 1, 16) &&
+        isValidBoundedString(data.text, 1, 500) &&
+        data.category in ['all', 'ward', 'exam', 'self'] &&
+        data.createdAt == request.time;
+    }
+
+    function isValidReferralEntry(data, userId) {
+      return data.keys().hasAll(['ownerId', 'channel', 'urgency', 'note', 'timestamp', 'createdAt']) &&
+        data.keys().hasOnly(['ownerId', 'channel', 'urgency', 'note', 'timestamp', 'createdAt']) &&
+        data.ownerId == userId &&
+        isValidId(data.ownerId) &&
+        isValidBoundedString(data.channel, 1, 120) &&
+        isValidBoundedString(data.urgency, 1, 120) &&
+        isValidBoundedString(data.note, 0, 1500) &&
+        data.timestamp is number && data.timestamp > 0 &&
+        data.createdAt == request.time;
+    }
+
+    function isValidAssessmentEntry(data, userId) {
+      return data.keys().hasAll(['ownerId', 'kind', 'answers', 'total', 'average', 'timestamp', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'kind', 'answers', 'total', 'average', 'extraScore', 'tierLabel', 'needs', 'timestamp', 'updatedAt']) &&
+        data.ownerId == userId &&
+        isValidId(data.ownerId) &&
+        data.kind in ['research_5', 'stress_screen', 'stress_pre', 'stress_post', 'a2_pre', 'a2_post', 'a3_post'] &&
+        isValidAnswersList(data.answers) &&
+        data.total is number && data.total >= 0 && data.total <= 100 &&
+        data.average is number && data.average >= 0 && data.average <= 5 &&
+        (!('extraScore' in data) || (data.extraScore is number && data.extraScore >= 0 && data.extraScore <= 10)) &&
+        (!('tierLabel' in data) || isValidBoundedString(data.tierLabel, 0, 120)) &&
+        (!('needs' in data) || isValidNeedsList(data.needs)) &&
+        data.timestamp is number && data.timestamp > 0 &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidStressLogEntry(data, userId) {
+      return data.keys().hasAll(['ownerId', 'phase', 'score', 'safety', 'tier', 'answers', 'needs', 'timestamp', 'createdAt']) &&
+        data.keys().hasOnly(['ownerId', 'phase', 'score', 'safety', 'tier', 'answers', 'needs', 'timestamp', 'createdAt']) &&
+        data.ownerId == userId &&
+        isValidId(data.ownerId) &&
+        data.phase in ['pre', 'post'] &&
+        data.score is number && data.score >= 0 && data.score <= 40 &&
+        data.safety is number && data.safety >= 0 && data.safety <= 2 &&
+        data.tier in ['normal', 'moderate', 'high'] &&
+        isValidAnswersList(data.answers) &&
+        isValidNeedsList(data.needs) &&
+        data.timestamp is number && data.timestamp > 0 &&
+        data.createdAt == request.time;
+    }
+
+    function isValidTestFeedbackEntry(data, userId) {
+      return data.keys().hasAll(['ownerId', 'testerRole', 'usabilityScore', 'issueType', 'comment', 'deviceInfo', 'timestamp', 'createdAt']) &&
+        data.keys().hasOnly(['ownerId', 'testerRole', 'usabilityScore', 'issueType', 'comment', 'deviceInfo', 'timestamp', 'createdAt']) &&
+        data.ownerId == userId &&
+        isValidId(data.ownerId) &&
+        isValidBoundedString(data.testerRole, 1, 80) &&
+        data.usabilityScore is number && data.usabilityScore >= 1 && data.usabilityScore <= 5 &&
+        data.issueType in ['no_issue', 'ui_mobile', 'logic_flow', 'content', 'other'] &&
+        isValidBoundedString(data.comment, 0, 1500) &&
+        isValidBoundedString(data.deviceInfo, 0, 200) &&
+        data.timestamp is number && data.timestamp > 0 &&
+        data.createdAt == request.time;
+    }
+
+    function isValidAnalyticsConfig(data) {
+      return data.keys().hasAll(['appsScriptUrl', 'updatedByEmail', 'updatedAt']) &&
+        data.keys().hasOnly(['appsScriptUrl', 'spreadsheetId', 'spreadsheetUrl', 'spreadsheetTitle', 'updatedByEmail', 'updatedAt']) &&
+        data.appsScriptUrl is string &&
+        data.appsScriptUrl.size() <= 300 &&
+        (!('spreadsheetId' in data) || (
+          data.spreadsheetId is string &&
+          data.spreadsheetId.size() <= 120 &&
+          data.spreadsheetId.matches('^[a-zA-Z0-9_\\-]*$')
+        )) &&
+        (!('spreadsheetUrl' in data) || (
+          data.spreadsheetUrl is string &&
+          data.spreadsheetUrl.size() <= 300 &&
+          (data.spreadsheetUrl == '' || data.spreadsheetUrl.matches('^https://docs\\.google\\.com/spreadsheets/d/[a-zA-Z0-9_\\-]+.*$'))
+        )) &&
+        (('spreadsheetUrl' in data && data.spreadsheetUrl is string && data.spreadsheetUrl.size() > 0) || ('appsScriptUrl' in data && data.appsScriptUrl is string && data.appsScriptUrl.size() > 0)) &&
+        (!('spreadsheetTitle' in data) || isValidBoundedString(data.spreadsheetTitle, 0, 160)) &&
+        isValidBoundedString(data.updatedByEmail, 1, 120) &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidAdminEmailEntry(data, emailDocId) {
+      return data.keys().hasAll(['email', 'addedBy', 'active', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'addedBy', 'active', 'createdAt']) &&
+        isValidBoundedString(data.email, 5, 120) &&
+        emailDocId == data.email.lower().replace('[^a-z0-9]', '_') &&
+        isValidBoundedString(data.addedBy, 5, 120) &&
+        data.active is bool &&
+        data.createdAt == request.time;
+    }
+
+    function isValidAnonStatsEvent(data) {
+      return data.keys().hasAll(['anonId', 'eventType', 'dateKey', 'weekKey', 'monthKey', 'timeTh', 'syncedToSheets', 'createdAt']) &&
+        data.keys().hasOnly([
+          'anonId', 'eventType', 'dateKey', 'weekKey', 'monthKey', 'timeTh',
+          'pagePath', 'deviceType', 'browserType', 'activityCategory', 'activityName',
+          'gameKey', 'gameName', 'gameCategory', 'syncedToSheets', 'createdAt'
+        ]) &&
+        isValidId(data.anonId) &&
+        data.anonId.size() >= 4 && data.anonId.size() <= 64 &&
+        data.eventType in ['visit', 'activity', 'game'] &&
+        isValidBoundedString(data.dateKey, 8, 16) &&
+        isValidBoundedString(data.weekKey, 6, 16) &&
+        isValidBoundedString(data.monthKey, 6, 12) &&
+        isValidBoundedString(data.timeTh, 4, 16) &&
+        (!('pagePath' in data) || isValidBoundedString(data.pagePath, 0, 120)) &&
+        (!('deviceType' in data) || isValidBoundedString(data.deviceType, 0, 40)) &&
+        (!('browserType' in data) || isValidBoundedString(data.browserType, 0, 40)) &&
+        (!('activityCategory' in data) || isValidBoundedString(data.activityCategory, 0, 60)) &&
+        (!('activityName' in data) || isValidBoundedString(data.activityName, 0, 120)) &&
+        (!('gameKey' in data) || isValidBoundedString(data.gameKey, 0, 60)) &&
+        (!('gameName' in data) || isValidBoundedString(data.gameName, 0, 120)) &&
+        (!('gameCategory' in data) || isValidBoundedString(data.gameCategory, 0, 60)) &&
+        data.syncedToSheets == false &&
+        data.createdAt == request.time;
+    }
+
+    function isValidAppUserStatSnapshot(data) {
+      return data.keys().hasAll([
+          'userKey', 'email', 'name', 'eventKind',
+          'pdpaAccepted', 'pdpaAcceptedAt', 'pdpaVersion',
+          'points', 'healingActivities',
+          'preStressScore', 'postStressScore', 'stressDiff',
+          'moodCount', 'moodAvgScore', 'lastActiveAt', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userKey', 'email', 'name', 'eventKind',
+          'pdpaAccepted', 'pdpaAcceptedAt', 'pdpaVersion', 'userNeeds', 'lastStressTier',
+          'points', 'healingActivities',
+          'mindQuestCompletedGames', 'mindQuestUnlockedStage', 'mindQuestPuthoCycles', 'mindQuestScore',
+          'challenge21CompletedCount', 'challenge21SkippedCount', 'weeklyQuestWeeks', 'unlockedCert',
+          'preferredMethod', 'deviceType', 'browserType', 'userAgentSummary', 'dailyPreTestDateKey',
+          'latestMoodKey', 'latestMoodEmoji', 'latestMoodLabel', 'latestMoodScore', 'latestMoodNote', 'latestMoodAt',
+          'moodCount', 'moodAvgScore',
+          'preStressScore', 'preStressTier', 'preStressSafety', 'preStressAt',
+          'postStressScore', 'postStressTier', 'postStressSafety', 'postStressAt',
+          'stressDiff', 'a2PreTotal', 'a2PostTotal', 'a3Total', 'researchTotal',
+          'latestFeedbackRole', 'latestFeedbackScore', 'latestFeedbackIssue', 'latestFeedbackComment',
+          'lastActiveAt', 'createdAt'
+        ]) &&
+        isValidId(data.userKey) &&
+        data.userKey.size() >= 4 && data.userKey.size() <= 128 &&
+        data.userKey.matches('^[a-zA-Z0-9_\\-]+$') &&
+        isValidBoundedString(data.email, 11, 120) &&
+        data.email.matches('^[a-zA-Z0-9._%+-]+@bcn\\.ac\\.th$') &&
+        isValidBoundedString(data.name, 1, 120) &&
+        data.eventKind in ['profile', 'mood', 'stress_pre', 'stress_post', 'assessment', 'feedback'] &&
+        data.pdpaAccepted is bool &&
+        data.pdpaAcceptedAt is number && data.pdpaAcceptedAt >= 0 &&
+        isValidBoundedString(data.pdpaVersion, 0, 20) &&
+        (!('userNeeds' in data) || isValidNeedsList(data.userNeeds)) &&
+        (!('lastStressTier' in data) || data.lastStressTier in ['normal', 'moderate', 'high', '']) &&
+        data.points is number && data.points >= 0 && data.points <= 1000000 &&
+        data.healingActivities is number && data.healingActivities >= 0 && data.healingActivities <= 100000 &&
+        (!('mindQuestCompletedGames' in data) || isValidCompletedGamesList(data.mindQuestCompletedGames)) &&
+        (!('mindQuestUnlockedStage' in data) || (data.mindQuestUnlockedStage is number && data.mindQuestUnlockedStage >= 1 && data.mindQuestUnlockedStage <= 3)) &&
+        (!('mindQuestPuthoCycles' in data) || (data.mindQuestPuthoCycles is number && data.mindQuestPuthoCycles >= 0 && data.mindQuestPuthoCycles <= 10000)) &&
+        (!('mindQuestScore' in data) || (data.mindQuestScore is number && data.mindQuestScore >= 0 && data.mindQuestScore <= 1000000)) &&
+        (!('challenge21CompletedCount' in data) || (data.challenge21CompletedCount is number && data.challenge21CompletedCount >= 0 && data.challenge21CompletedCount <= 21)) &&
+        (!('challenge21SkippedCount' in data) || (data.challenge21SkippedCount is number && data.challenge21SkippedCount >= 0 && data.challenge21SkippedCount <= 21)) &&
+        (!('weeklyQuestWeeks' in data) || isValidWeeklyQuestWeeksList(data.weeklyQuestWeeks)) &&
+        (!('unlockedCert' in data) || data.unlockedCert is bool) &&
+        (!('preferredMethod' in data) || isValidBoundedString(data.preferredMethod, 0, 160)) &&
+        (!('deviceType' in data) || isValidBoundedString(data.deviceType, 0, 40)) &&
+        (!('browserType' in data) || isValidBoundedString(data.browserType, 0, 40)) &&
+        (!('userAgentSummary' in data) || isValidBoundedString(data.userAgentSummary, 0, 120)) &&
+        (!('dailyPreTestDateKey' in data) || isValidBoundedString(data.dailyPreTestDateKey, 0, 20)) &&
+        (!('latestMoodKey' in data) || isValidBoundedString(data.latestMoodKey, 0, 24)) &&
+        (!('latestMoodEmoji' in data) || isValidBoundedString(data.latestMoodEmoji, 0, 16)) &&
+        (!('latestMoodLabel' in data) || isValidBoundedString(data.latestMoodLabel, 0, 60)) &&
+        (!('latestMoodScore' in data) || (data.latestMoodScore is number && data.latestMoodScore >= 0 && data.latestMoodScore <= 5)) &&
+        (!('latestMoodNote' in data) || isValidBoundedString(data.latestMoodNote, 0, 1000)) &&
+        (!('latestMoodAt' in data) || (data.latestMoodAt is number && data.latestMoodAt >= 0)) &&
+        data.moodCount is number && data.moodCount >= 0 && data.moodCount <= 10000 &&
+        data.moodAvgScore is number && data.moodAvgScore >= 0 && data.moodAvgScore <= 5 &&
+        data.preStressScore is number && data.preStressScore >= -1 && data.preStressScore <= 40 &&
+        (!('preStressTier' in data) || isValidBoundedString(data.preStressTier, 0, 20)) &&
+        (!('preStressSafety' in data) || (data.preStressSafety is number && data.preStressSafety >= 0 && data.preStressSafety <= 2)) &&
+        (!('preStressAt' in data) || (data.preStressAt is number && data.preStressAt >= 0)) &&
+        data.postStressScore is number && data.postStressScore >= -1 && data.postStressScore <= 40 &&
+        (!('postStressTier' in data) || isValidBoundedString(data.postStressTier, 0, 20)) &&
+        (!('postStressSafety' in data) || (data.postStressSafety is number && data.postStressSafety >= 0 && data.postStressSafety <= 2)) &&
+        (!('postStressAt' in data) || (data.postStressAt is number && data.postStressAt >= 0)) &&
+        data.stressDiff is number && data.stressDiff >= -40 && data.stressDiff <= 40 &&
+        (!('a2PreTotal' in data) || (data.a2PreTotal is number && data.a2PreTotal >= 0 && data.a2PreTotal <= 100)) &&
+        (!('a2PostTotal' in data) || (data.a2PostTotal is number && data.a2PostTotal >= 0 && data.a2PostTotal <= 100)) &&
+        (!('a3Total' in data) || (data.a3Total is number && data.a3Total >= 0 && data.a3Total <= 100)) &&
+        (!('researchTotal' in data) || (data.researchTotal is number && data.researchTotal >= 0 && data.researchTotal <= 100)) &&
+        (!('latestFeedbackRole' in data) || isValidBoundedString(data.latestFeedbackRole, 0, 80)) &&
+        (!('latestFeedbackScore' in data) || (data.latestFeedbackScore is number && data.latestFeedbackScore >= 0 && data.latestFeedbackScore <= 5)) &&
+        (!('latestFeedbackIssue' in data) || isValidBoundedString(data.latestFeedbackIssue, 0, 40)) &&
+        (!('latestFeedbackComment' in data) || isValidBoundedString(data.latestFeedbackComment, 0, 1500)) &&
+        data.lastActiveAt is number && data.lastActiveAt >= 0 &&
+        data.createdAt == request.time;
+    }
+
+    function isValidAppUsernameReservation(data, usernameHash) {
+      return data.keys().hasAll(['usernameHash', 'createdAt']) &&
+        data.keys().hasOnly(['usernameHash', 'createdAt']) &&
+        data.usernameHash == usernameHash &&
+        isValidBoundedString(data.usernameHash, 64, 64) &&
+        data.usernameHash.matches('^[a-f0-9]{64}$') &&
+        data.createdAt == request.time;
+    }
+
+    function isValidAppAccountEntry(data, accountHash) {
+      return data.keys().hasAll(['accountHash', 'usernameHash', 'displayName', 'passwordVerifier', 'createdAt']) &&
+        data.keys().hasOnly(['accountHash', 'usernameHash', 'displayName', 'passwordVerifier', 'createdAt']) &&
+        data.accountHash == accountHash &&
+        isValidBoundedString(data.accountHash, 64, 64) &&
+        data.accountHash.matches('^[a-f0-9]{64}$') &&
+        isValidId(data.usernameHash) &&
+        isValidBoundedString(data.usernameHash, 64, 64) &&
+        data.usernameHash.matches('^[a-f0-9]{64}$') &&
+        isValidBoundedString(data.displayName, 3, 40) &&
+        isValidBoundedString(data.passwordVerifier, 64, 64) &&
+        data.passwordVerifier.matches('^[a-f0-9]{64}$') &&
+        data.createdAt == request.time;
+    }
+
+    function isValidAppGmailLink(data, gmailHash) {
+      return data.keys().hasAll([
+          'gmailHash', 'accountHash', 'googleUid', 'displayName', 'passwordVerifier', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'gmailHash', 'accountHash', 'googleUid', 'displayName', 'passwordVerifier', 'createdAt', 'updatedAt'
+        ]) &&
+        data.gmailHash == gmailHash &&
+        isValidBoundedString(data.gmailHash, 64, 64) &&
+        data.gmailHash.matches('^[a-f0-9]{64}$') &&
+        isValidId(data.accountHash) &&
+        isValidBoundedString(data.accountHash, 64, 64) &&
+        data.accountHash.matches('^[a-f0-9]{64}$') &&
+        isValidId(data.googleUid) &&
+        request.auth != null &&
+        request.auth.token.email_verified == true &&
+        data.googleUid == request.auth.uid &&
+        isValidBoundedString(data.displayName, 3, 40) &&
+        isValidBoundedString(data.passwordVerifier, 64, 64) &&
+        data.passwordVerifier.matches('^[a-f0-9]{64}$') &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAppSyncedState(data, syncUid) {
+      return data.keys().hasAll([
+          'syncUid', 'accountHash', 'displayName', 'stateJson', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'syncUid', 'accountHash', 'displayName', 'stateJson', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.syncUid) &&
+        data.syncUid == syncUid &&
+        request.auth != null &&
+        request.auth.token.email_verified == true &&
+        data.syncUid == request.auth.uid &&
+        isValidId(data.accountHash) &&
+        isValidBoundedString(data.accountHash, 64, 64) &&
+        data.accountHash.matches('^[a-f0-9]{64}$') &&
+        isValidBoundedString(data.displayName, 3, 40) &&
+        isValidBoundedString(data.stateJson, 2, 120000) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAppAccountBackup(data, backupKey) {
+      return data.keys().hasAll([
+          'backupKey', 'accountHash', 'displayName', 'stateJson', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'backupKey', 'accountHash', 'displayName', 'stateJson', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.backupKey) &&
+        data.backupKey == backupKey &&
+        isValidBoundedString(data.backupKey, 64, 64) &&
+        data.backupKey.matches('^[a-f0-9]{64}$') &&
+        isValidId(data.accountHash) &&
+        isValidBoundedString(data.accountHash, 64, 64) &&
+        data.accountHash.matches('^[a-f0-9]{64}$') &&
+        isValidBoundedString(data.displayName, 3, 40) &&
+        isValidBoundedString(data.stateJson, 2, 120000) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Connection validation probe path (denied cleanly, verifies server reachability)
+    match /test/connection {
+      allow get: if false;
+    }
+
+    // Public non-secret Google Sheet link config; Admin-only writes
+    match /analyticsConfig/{configId} {
+      allow get: if isValidId(configId) && configId == 'public';
+      allow list: if false;
+      allow create, update: if isValidId(configId) &&
+        configId == 'public' &&
+        isAdmin() &&
+        isValidAnalyticsConfig(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(configId) && configId == 'public' && isAdmin();
+    }
+
+    // Admin Allowlist (Primary admin + invited admins)
+    match /adminEmails/{emailDocId} {
+      allow get: if isValidId(emailDocId) && (
+        isPrimaryAdmin() ||
+        (request.auth != null &&
+         request.auth.token.email_verified == true &&
+         request.auth.token.email is string &&
+         emailDocId == request.auth.token.email.lower().replace('[^a-z0-9]', '_'))
+      );
+      allow list: if isAdmin() && resource.data.active == true;
+      allow create: if isValidId(emailDocId) &&
+        isAdmin() &&
+        isValidAdminEmailEntry(incoming(), emailDocId) &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(emailDocId) && isAdmin();
+    }
+
+    // Non-PII anonymous telemetry event buffer; admin read/update/delete & student bounded create
+    match /anonStatsEvents/{eventId} {
+      allow get: if isValidId(eventId);
+      allow list: if isAdmin() || (resource.data.eventType in ['visit', 'activity', 'game']);
+      allow create: if isValidId(eventId) && isValidAnonStatsEvent(incoming());
+      allow update: if isValidId(eventId) &&
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['syncedToSheets']) &&
+        incoming().syncedToSheets is bool;
+      allow delete: if isValidId(eventId) && isAdmin();
+    }
+
+    // Write-only statistics snapshots for @bcn.ac.th application users; admins read & manage
+    match /appUserStats/{statId} {
+      allow get: if isValidId(statId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(statId) && isValidAppUserStatSnapshot(incoming());
+      allow update: if false;
+      allow delete: if isValidId(statId) && isAdmin();
+    }
+
+    // Non-PII hashed Username reservations enforcing unique display names
+    match /appUsernames/{usernameHash} {
+      allow get: if isValidId(usernameHash) && usernameHash.matches('^[a-f0-9]{64}$');
+      allow list: if false;
+      allow create: if isValidId(usernameHash) &&
+        usernameHash.matches('^[a-f0-9]{64}$') &&
+        isValidAppUsernameReservation(incoming(), usernameHash);
+      allow update: if false;
+      allow delete: if isValidId(usernameHash) && isAdmin();
+    }
+
+    // Non-PII registered @bcn.ac.th account verification records (requires registration + Username first)
+    match /appAccounts/{accountHash} {
+      allow get: if isValidId(accountHash) && accountHash.matches('^[a-f0-9]{64}$');
+      allow list: if false;
+      allow create: if isValidId(accountHash) &&
+        accountHash.matches('^[a-f0-9]{64}$') &&
+        isValidAppAccountEntry(incoming(), accountHash) &&
+        existsAfter(/databases/$(database)/documents/appUsernames/$(incoming().usernameHash));
+      allow update: if false;
+      allow delete: if isValidId(accountHash) && isAdmin();
+    }
+
+    // Non-PII hashed Gmail links bound to verified Google UID + registered @bcn.ac.th account
+    match /appGmailLinks/{gmailHash} {
+      allow get: if isValidId(gmailHash) && gmailHash.matches('^[a-f0-9]{64}$');
+      allow list: if false;
+      allow create: if isValidId(gmailHash) &&
+        gmailHash.matches('^[a-f0-9]{64}$') &&
+        isValidAppGmailLink(incoming(), gmailHash) &&
+        exists(/databases/$(database)/documents/appAccounts/$(incoming().accountHash)) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(gmailHash) &&
+        gmailHash.matches('^[a-f0-9]{64}$') &&
+        isValidAppGmailLink(incoming(), gmailHash) &&
+        existing().googleUid == request.auth.uid &&
+        incoming().gmailHash == existing().gmailHash &&
+        incoming().accountHash == existing().accountHash &&
+        incoming().googleUid == existing().googleUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'passwordVerifier', 'updatedAt']);
+      allow delete: if isValidId(gmailHash) && (
+        (request.auth != null && request.auth.token.email_verified == true && existing().googleUid == request.auth.uid) ||
+        isAdmin()
+      );
+    }
+
+    // Owner-only cross-device state backups bound to verified Google Sync UID
+    match /appSyncedStates/{syncUid} {
+      allow get: if isValidId(syncUid) &&
+        request.auth != null &&
+        request.auth.token.email_verified == true &&
+        request.auth.uid == syncUid;
+      allow list: if false;
+      allow create: if isValidId(syncUid) &&
+        isValidAppSyncedState(incoming(), syncUid) &&
+        exists(/databases/$(database)/documents/appAccounts/$(incoming().accountHash)) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(syncUid) &&
+        isValidAppSyncedState(incoming(), syncUid) &&
+        existing().syncUid == request.auth.uid &&
+        incoming().syncUid == existing().syncUid &&
+        incoming().accountHash == existing().accountHash &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'stateJson', 'updatedAt']);
+      allow delete: if isValidId(syncUid) && (
+        (request.auth != null && request.auth.token.email_verified == true && existing().syncUid == request.auth.uid) ||
+        isAdmin()
+      );
+    }
+
+    // Automatic cross-device state backups for registered @bcn.ac.th accounts (zero PII; list disabled)
+    match /appAccountBackups/{backupKey} {
+      allow get: if isValidId(backupKey) && backupKey.matches('^[a-f0-9]{64}$');
+      allow list: if false;
+      allow create: if isValidId(backupKey) &&
+        backupKey.matches('^[a-f0-9]{64}$') &&
+        isValidAppAccountBackup(incoming(), backupKey) &&
+        exists(/databases/$(database)/documents/appAccounts/$(incoming().accountHash)) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(backupKey) &&
+        backupKey.matches('^[a-f0-9]{64}$') &&
+        isValidAppAccountBackup(incoming(), backupKey) &&
+        incoming().backupKey == existing().backupKey &&
+        incoming().accountHash == existing().accountHash &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'stateJson', 'updatedAt']);
+      allow delete: if isValidId(backupKey) && (
+        isAdmin() ||
+        exists(/databases/$(database)/documents/appAccounts/$(existing().accountHash))
+      );
+    }
+
+    // User Profiles & Subcollections (Owner write/read; Verified Admin read-only analytics access; Journals remain Owner-only)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'studentId', 'year', 'ward', 'email', 'pdpaAccepted', 'pdpaAcceptedAt', 'pdpaVersion', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['points', 'healingActivities', 'soundEnabled', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['userNeeds', 'lastStressTier', 'points', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['mindQuestCompletedGames', 'mindQuestPuthoCycles', 'mindQuestUnlockedStage', 'mindQuestScore', 'mindQuestLastProudText', 'mindQuestLastSelfCare', 'weeklyQuestWeeks', 'points', 'healingActivities', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['challenge21SelectedDay', 'challenge21CycleStart', 'weeklyQuestWeeks', 'unlockedCert', 'certCompletedDate', 'points', 'healingActivities', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['preferredMethod', 'preferredMethodNote', 'points', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'email', 'name', 'studentId', 'year', 'ward',
+            'pdpaAccepted', 'pdpaAcceptedAt', 'pdpaVersion', 'userNeeds', 'lastStressTier',
+            'points', 'healingActivities', 'soundEnabled',
+            'mindQuestCompletedGames', 'mindQuestPuthoCycles', 'mindQuestUnlockedStage', 'mindQuestScore',
+            'mindQuestLastProudText', 'mindQuestLastSelfCare', 'challenge21SelectedDay',
+            'challenge21CycleStart', 'weeklyQuestWeeks',
+            'unlockedCert', 'certCompletedDate', 'preferredMethod', 'preferredMethodNote',
+            'authProvider', 'deviceType', 'browserType', 'userAgentSummary',
+            'dailyPreTestDateKey', 'latestMoodLabel', 'latestMoodScore', 'latestMoodAt',
+            'moodCount', 'moodAvgScore',
+            'preStressScore', 'preStressTier', 'preStressAt',
+            'postStressScore', 'postStressTier', 'postStressAt',
+            'stressDiff', 'a2PreTotal', 'a2PostTotal', 'a3Total', 'researchTotal',
+            'lastActiveAt',
+            'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // Subcollection: Mood Entries
+      match /moods/{moodId} {
+        allow get: if isValidId(userId) && isValidId(moodId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create: if isValidId(userId) && isValidId(moodId) && isOwner(userId) &&
+          isValidMoodEntry(incoming(), userId) && parentUserExists(userId);
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(moodId) && isOwner(userId);
+      }
+
+      // Subcollection: 21-Day Challenge Days
+      match /challengeDays/{dayId} {
+        allow get: if isValidId(userId) && isValidId(dayId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create: if isValidId(userId) && isValidId(dayId) && isOwner(userId) &&
+          isValidChallengeDay(incoming(), userId) && parentUserExists(userId);
+        allow update: if isValidId(userId) && isValidId(dayId) && isOwner(userId) &&
+          isValidChallengeDay(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().day == existing().day &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'dateKey', 'activity', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(dayId) && isOwner(userId);
+      }
+
+      // Subcollection: Private Safe-Space Journals (Strictly Owner-Only)
+      match /journals/{journalId} {
+        allow get: if isValidId(userId) && isValidId(journalId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(userId) && isValidId(journalId) && isOwner(userId) &&
+          isValidJournalEntry(incoming(), userId) && parentUserExists(userId);
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(journalId) && isOwner(userId);
+      }
+
+      // Subcollection: Favorite Affirmation Cards (Strictly Owner-Only)
+      match /affirmations/{affirmationId} {
+        allow get: if isValidId(userId) && isValidId(affirmationId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(userId) && isValidId(affirmationId) && isOwner(userId) &&
+          isValidAffirmationEntry(incoming(), userId) && parentUserExists(userId);
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(affirmationId) && isOwner(userId);
+      }
+
+      // Subcollection: Counseling & Advisor Referrals
+      match /referrals/{referralId} {
+        allow get: if isValidId(userId) && isValidId(referralId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create: if isValidId(userId) && isValidId(referralId) && isOwner(userId) &&
+          isValidReferralEntry(incoming(), userId) && parentUserExists(userId);
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(referralId) && isOwner(userId);
+      }
+
+      // Subcollection: Research & Stress Assessments
+      match /assessments/{assessmentId} {
+        allow get: if isValidId(userId) && isValidId(assessmentId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create: if isValidId(userId) && isValidId(assessmentId) && isOwner(userId) &&
+          isValidAssessmentEntry(incoming(), userId) && parentUserExists(userId);
+        allow update: if isValidId(userId) && isValidId(assessmentId) && isOwner(userId) &&
+          isValidAssessmentEntry(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().kind == existing().kind &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['answers', 'total', 'average', 'extraScore', 'tierLabel', 'needs', 'timestamp', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(assessmentId) && isOwner(userId);
+      }
+
+      // Subcollection: Stress Pre/Post Chronological Logs
+      match /stressLogs/{logId} {
+        allow get: if isValidId(userId) && isValidId(logId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create: if isValidId(userId) && isValidId(logId) && isOwner(userId) &&
+          isValidStressLogEntry(incoming(), userId) && parentUserExists(userId);
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(logId) && isOwner(userId);
+      }
+
+      // Subcollection: User Acceptance Testing & Bug Reports
+      match /testFeedbacks/{feedbackId} {
+        allow get: if isValidId(userId) && isValidId(feedbackId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create: if isValidId(userId) && isValidId(feedbackId) && isOwner(userId) &&
+          isValidTestFeedbackEntry(incoming(), userId) && parentUserExists(userId);
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(feedbackId) && isOwner(userId);
+      }
+    }
+  }
+}
