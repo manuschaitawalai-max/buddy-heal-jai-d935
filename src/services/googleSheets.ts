@@ -1,5 +1,5 @@
 import type { BackofficeUserRecord, FirebaseBackofficeSnapshot } from './firebase';
-import { formatThaiDateTime, isUniversityEmail } from '../utils/helpers';
+import { formatThaiDateFromKey, formatThaiDateTime, isUniversityEmail } from '../utils/helpers';
 
 // Kept as lightweight no-ops so existing view callers stay compatible.
 // Per requirement, backoffice analytics and Google Sheets strictly track
@@ -295,43 +295,43 @@ export function buildMasterAnalyticsFromFirebase(
   const overviewRows: SheetCellValue[][] = [
     ['หัวข้อสรุปภาพรวม (เฉพาะบัญชีที่ล็อกอิน)', 'จำนวน / ค่าเฉลี่ย', 'รายละเอียดเพิ่มเติม', 'หมายเหตุ'],
     ['วัน-เวลาที่ดึงข้อมูลล่าสุดจาก Firebase', fmtTs(snapshot.fetchedAt), 'ข้อมูลสดจาก Firestore (ไม่รวม Guest ที่ไม่ล็อกอิน)', 'Live Cloud Sync'],
-    ['จำนวนบัญชีผู้ใช้งานที่ล็อกอินทั้งหมด', users.length, `Gmail โดยตรง: ${gmailUsers} | @bcn.ac.th: ${bcnUsers} (ผูก Gmail ${gmailLinkedUsers}) | อีเมลอื่น: ${otherEmailUsers}`, 'นับเฉพาะผู้ที่สมัคร/ล็อกอินด้วยอีเมล'],
+    ['จำนวนบัญชีผู้ใช้งานที่ล็อกอินทั้งหมด', `${users.length} บัญชี`, `Gmail โดยตรง: ${gmailUsers} | @bcn.ac.th: ${bcnUsers} (ผูก Gmail ${gmailLinkedUsers}) | อีเมลอื่น: ${otherEmailUsers}`, 'นับเฉพาะผู้ที่สมัคร/ล็อกอินด้วยอีเมล'],
     ['บัญชีที่ยินยอม PDPA & จริยธรรมการวิจัย', `${pdpaAcceptedCount} / ${users.length}`, `คิดเป็น ${pdpaConsentRatePct}%`, 'ยืนยันก่อนเข้าใช้งาน'],
     ['คะแนนความเครียด Pre-test (T-PSS-10) เฉลี่ย', avgPreStress ?? '-', `จำนวนผู้ทำ Pre-test: ${preScores.length} บัญชี`, 'คะแนนเต็ม 40'],
     ['คะแนนความเครียด Post-test (T-PSS-10) เฉลี่ย', avgPostStress ?? '-', `จำนวนผู้ทำ Post-test: ${postScores.length} บัญชี`, 'คะแนนเต็ม 40'],
     ['ผลต่างความเครียด (Pre - Post) เฉลี่ย', avgStressReduction !== null ? `${avgStressReduction > 0 ? 'ลดลง ' : ''}${avgStressReduction}` : '-', `คู่ที่มีทั้ง Pre & Post: ${pairedReductions.length} บัญชี`, 'ค่าบวก = ความเครียดลดลง'],
-    ['จำนวนบัญชีที่มีความเครียดระดับสูง', highRiskCount, 'รวม Pre, Post หรือสถานะล่าสุดที่อยู่ระดับสูง', 'กลุ่มเฝ้าระวัง / ส่งต่อดูแล'],
+    ['จำนวนบัญชีที่มีความเครียดระดับสูง', `${highRiskCount} บัญชี`, 'รวม Pre, Post หรือสถานะล่าสุดที่อยู่ระดับสูง', 'กลุ่มเฝ้าระวัง / ส่งต่อดูแล'],
     ['แบบประเมินที่ 2 ก่อน → หลัง เฉลี่ย (/60)', `${avgA2Pre ?? '-'} → ${avgA2Post ?? '-'}`, `ทำก่อน ${a2PreTotals.length} บัญชี | ทำหลัง ${a2PostTotals.length} บัญชี`, 'ความรู้และทักษะการจัดการความเครียด'],
     ['แบบประเมินที่ 3 ประสบการณ์ใช้งาน เฉลี่ย (/40)', avgA3 ?? '-', `จำนวนผู้ทำ: ${a3Totals.length} บัญชี`, 'แบบประเมินประสบการณ์ใช้งาน'],
     ['แบบประเมินวิจัย 5 ข้อ เฉลี่ย (/25)', avgResearch ?? '-', `จำนวนผู้ทำ: ${researchTotals.length} บัญชี`, 'แบบสอบถามงานวิจัย'],
-    ['บันทึกเช็กอินอารมณ์ทั้งหมด (Mood Logs)', moodLogs.length, `ระดับความสดใสเฉลี่ย: ${avgMoodBrightness ?? '-'} / 5.00`, 'เฉพาะบัญชีที่ล็อกอิน'],
-    ['ประวัติทดสอบความเครียดรายครั้ง (Stress Logs)', stressLogs.length, `Pre-test & Post-test สะสมรายครั้ง`, 'เรียงตามเวลาล่าสุด'],
-    ['พลังใจเฉลี่ย & กิจกรรมฮีลใจรวม', avgHeartPoints ?? '-', `รวมกิจกรรมฮีลใจ ${totalHealingActivities} ครั้ง`, 'Heart Points / Healing'],
-    ['ความคืบหน้า Mind Quest & 21-Day Challenge', `Mind Quest ครบ 6 เกม: ${mindQuestFullCompleteCount} บัญชี`, `ปลดล็อกใบรับรอง 21 วัน: ${certUnlockedCount} บัญชี`, 'ภารกิจดูแลใจ'],
-    ['รายงานประเมิน UAT & คำขอปรึกษา/ส่งต่อ', feedbackLogs.length, `UAT ${totalUatFeedbacks} รายการ | ขอปรึกษา/ส่งต่อ ${totalReferralRequests} รายการ`, 'ข้อมูลจากบัญชีที่ล็อกอิน'],
+    ['บันทึกเช็กอินอารมณ์ทั้งหมด (Mood Logs)', `${moodLogs.length} ครั้ง`, `ระดับความสดใสเฉลี่ย: ${avgMoodBrightness ?? '-'} / 5.00`, 'เฉพาะบัญชีที่ล็อกอิน'],
+    ['ประวัติทดสอบความเครียดรายครั้ง (Stress Logs)', `${stressLogs.length} ครั้ง`, 'Pre-test & Post-test สะสมรายครั้ง', 'เรียงตามเวลาล่าสุด'],
+    ['พลังใจเฉลี่ย & กิจกรรมฮีลใจรวม', avgHeartPoints !== null ? `${avgHeartPoints} คะแนน` : '-', `รวมกิจกรรมฮีลใจ ${totalHealingActivities} ครั้ง`, 'Heart Points / Healing'],
+    ['ความคืบหน้า Mind Quest & 21-Day Challenge', `ครบ 6 เกม: ${mindQuestFullCompleteCount} บัญชี`, `ปลดล็อกใบรับรอง 21 วัน: ${certUnlockedCount} บัญชี`, 'ภารกิจดูแลใจ'],
+    ['รายงานประเมิน UAT & คำขอปรึกษา/ส่งต่อ', `${feedbackLogs.length} รายการ`, `UAT ${totalUatFeedbacks} รายการ | ขอปรึกษา/ส่งต่อ ${totalReferralRequests} รายการ`, 'ข้อมูลจากบัญชีที่ล็อกอิน'],
     ['', '', '', ''],
-    ['--- สัดส่วนอุปกรณ์ของบัญชีที่ล็อกอิน ---', 'จำนวนบัญชี', 'สัดส่วน (%)', 'หมายเหตุ'],
+    ['สัดส่วนอุปกรณ์ของบัญชีที่ล็อกอิน', 'จำนวนบัญชี', 'สัดส่วน (%)', 'หมายเหตุ'],
     ...deviceBreakdown.map((d) => [
       d.label,
-      d.count,
+      `${d.count} บัญชี`,
       users.length ? `${((d.count / users.length) * 100).toFixed(1)}%` : '-',
       'อุปกรณ์ที่ล็อกอินล่าสุด',
     ]),
     ['', '', '', ''],
-    ['--- สัดส่วนเบราว์เซอร์ของบัญชีที่ล็อกอิน ---', 'จำนวนบัญชี', 'สัดส่วน (%)', 'หมายเหตุ'],
+    ['สัดส่วนเบราว์เซอร์ของบัญชีที่ล็อกอิน', 'จำนวนบัญชี', 'สัดส่วน (%)', 'หมายเหตุ'],
     ...browserBreakdown.map((b) => [
       b.label,
-      b.count,
+      `${b.count} บัญชี`,
       users.length ? `${((b.count / users.length) * 100).toFixed(1)}%` : '-',
       'เบราว์เซอร์หลัก',
     ]),
     ['', '', '', ''],
-    ['--- สถิติรายวันของบัญชีที่ล็อกอิน (14 วันล่าสุด) ---', 'บัญชีที่ใช้งาน (Active)', 'Pre-test / Post-test', 'เช็กอินอารมณ์ / UAT-ส่งต่อ'],
+    ['สถิติรายวันของบัญชีที่ล็อกอิน (14 วันล่าสุด)', 'บัญชีที่ใช้งาน (Active)', 'Pre-test / Post-test', 'เช็กอินอารมณ์ / UAT-ส่งต่อ'],
     ...Array.from(dailyMap.entries())
       .sort((a, b) => b[0].localeCompare(a[0]))
       .slice(0, 14)
       .map(([dateKey, d]) => [
-        dateKey,
+        formatThaiDateFromKey(dateKey),
         `${d.activeUsers.size} บัญชี`,
         `Pre ${d.preTests} • Post ${d.postTests}`,
         `อารมณ์ ${d.moods} • UAT/ส่งต่อ ${d.feedbacks}`,
@@ -755,59 +755,633 @@ async function googleSheetsFetch<T>(
   return parsed as T;
 }
 
-function buildFormattingRequests(
-  sheetMetaList: { sheetId: number; title: string; colCount: number }[]
-): unknown[] {
+interface SheetFormatMeta {
+  sheetId: number;
+  title: string;
+  tab: AnalyticsSheetTab;
+  gridRowCount: number;
+  gridColCount: number;
+}
+
+const SHEET_FONT = 'Sarabun';
+
+const THIN_BORDER = {
+  style: 'SOLID',
+  width: 1,
+  color: { red: 0.85, green: 0.89, blue: 0.93 },
+};
+
+const SECTION_BOTTOM_BORDER = {
+  style: 'SOLID',
+  width: 1,
+  color: { red: 0.58, green: 0.72, blue: 0.84 },
+};
+
+const NO_BORDER = {
+  style: 'NONE',
+};
+
+function computeColumnWidthPx(tab: AnalyticsSheetTab, colIdx: number): number {
+  if (tab.key === 'overview') {
+    const fixed = [345, 225, 430, 260];
+    return fixed[colIdx] ?? 220;
+  }
+
+  const header = String(tab.headers[colIdx] || '');
+  if (header === 'ลำดับ') return 64;
+  if (header.includes('อีโมจิ')) return 78;
+  if (header.includes('คำตอบ')) return 310;
+  if (header.includes('ข้อเสนอแนะ') || header.includes('บันทึกเพิ่มเติม') || header.includes('รายชื่อเกม') || header.includes('รายการวันที่') || header.includes('สิ่งที่ภูมิใจ')) {
+    return 275;
+  }
+  if (header.includes('อีเมล') || header.includes('Gmail') || header.includes('รหัสบัญชี')) return 235;
+  if (header.includes('ชื่อผู้ใช้งาน') || header.includes('วัน-เวลา') || header.includes('วันที่')) return 195;
+  if (header.includes('ระดับความเครียด') || header.includes('การแปลผล') || header.includes('วิธีผ่อนคลาย') || header.includes('ประเภทบัญชี') || header.includes('บทบาท')) {
+    return 195;
+  }
+  if (header.includes('คะแนน') || header.includes('จำนวน') || header.includes('ความสดใส') || header.includes('ผลต่าง') || header.includes('รอบ') || header.includes('ด่าน') || header.includes('Pre') || header.includes('Post')) {
+    return 140;
+  }
+
+  // Fallback length-based width with comfortable Thai glyph padding
+  let maxLen = header.length;
+  for (let i = 0; i < Math.min(tab.rows.length, 40); i++) {
+    const cellLen = String(tab.rows[i]?.[colIdx] ?? '').length;
+    if (cellLen > maxLen) maxLen = cellLen;
+  }
+  return Math.max(120, Math.min(300, Math.round(maxLen * 8.2 + 34)));
+}
+
+function isCenteredDataColumn(tab: AnalyticsSheetTab, colIdx: number): boolean {
+  if (tab.key === 'overview') return colIdx === 1;
+  const h = String(tab.headers[colIdx] || '');
+  if (
+    h === 'ลำดับ' ||
+    h.includes('อีโมจิ') ||
+    h.includes('สถานะ') ||
+    h.includes('คะแนน') ||
+    h.includes('จำนวน') ||
+    h.includes('ความสดใส') ||
+    h.includes('ผลต่าง') ||
+    h.includes('Pre-test') ||
+    h.includes('Post-test') ||
+    h.includes('คัดกรอง') ||
+    h.includes('กิจกรรมฮีลใจ') ||
+    h.includes('ไดอารี่') ||
+    h.includes('ข้อความเสริมพลังใจ') ||
+    h.includes('Mind Quest') ||
+    h.includes('21-Day') ||
+    h.includes('ด่าน') ||
+    h.includes('รอบฝึก') ||
+    h.includes('ใบรับรอง') ||
+    h.includes('รวม/') ||
+    h.includes('เฉลี่ย') ||
+    h.includes('ระยะการทดสอบ')
+  ) {
+    return !h.includes('รายชื่อเกม') && !h.includes('รายการวันที่');
+  }
+  return false;
+}
+
+function buildFormattingRequests(sheetMetaList: SheetFormatMeta[]): unknown[] {
   const requests: unknown[] = [];
+
   for (const meta of sheetMetaList) {
+    const { sheetId, tab } = meta;
+    const colCount = Math.max(1, tab.headers.length);
+    const dataRowCount = Math.max(1, tab.rows.length);
+    const totalRows = 1 + dataRowCount;
+    const safeGridRows = Math.max(totalRows, meta.gridRowCount || Math.max(80, totalRows + 15));
+    const safeGridCols = Math.max(colCount, meta.gridColCount || Math.max(36, colCount + 4));
+    const clearRows = Math.min(safeGridRows, Math.max(totalRows + 20, 80), 400);
+    const clearCols = Math.min(safeGridCols, Math.max(colCount + 4, 26), 40);
+
+    // 1) Reset stale styling across sheet so updated sheets never keep stray borders or old fills
     requests.push({
       repeatCell: {
         range: {
-          sheetId: meta.sheetId,
+          sheetId,
           startRowIndex: 0,
-          endRowIndex: 1,
+          endRowIndex: clearRows,
           startColumnIndex: 0,
-          endColumnIndex: meta.colCount,
+          endColumnIndex: clearCols,
         },
         cell: {
           userEnteredFormat: {
-            backgroundColor: { red: 0.08, green: 0.36, blue: 0.56 },
+            backgroundColor: { red: 1, green: 1, blue: 1 },
+            horizontalAlignment: 'LEFT',
+            verticalAlignment: 'MIDDLE',
+            wrapStrategy: 'WRAP',
+            padding: { top: 4, bottom: 4, left: 8, right: 8 },
+            textFormat: {
+              fontFamily: SHEET_FONT,
+              fontSize: 10,
+              bold: false,
+              foregroundColor: { red: 0.12, green: 0.16, blue: 0.23 },
+            },
+          },
+        },
+        fields:
+          'userEnteredFormat(backgroundColor,horizontalAlignment,verticalAlignment,wrapStrategy,padding,textFormat)',
+      },
+    });
+    requests.push({
+      updateBorders: {
+        range: {
+          sheetId,
+          startRowIndex: 0,
+          endRowIndex: clearRows,
+          startColumnIndex: 0,
+          endColumnIndex: clearCols,
+        },
+        top: NO_BORDER,
+        bottom: NO_BORDER,
+        left: NO_BORDER,
+        right: NO_BORDER,
+        innerHorizontal: NO_BORDER,
+        innerVertical: NO_BORDER,
+      },
+    });
+
+    // 2) Main Table Header Row (Row 1)
+    requests.push({
+      repeatCell: {
+        range: {
+          sheetId,
+          startRowIndex: 0,
+          endRowIndex: 1,
+          startColumnIndex: 0,
+          endColumnIndex: colCount,
+        },
+        cell: {
+          userEnteredFormat: {
+            backgroundColor: { red: 0.08, green: 0.35, blue: 0.55 },
             horizontalAlignment: 'CENTER',
             verticalAlignment: 'MIDDLE',
             wrapStrategy: 'WRAP',
+            padding: { top: 6, bottom: 6, left: 8, right: 8 },
             textFormat: {
+              fontFamily: SHEET_FONT,
               foregroundColor: { red: 1, green: 1, blue: 1 },
-              fontSize: 10,
+              fontSize: 11,
               bold: true,
             },
           },
         },
         fields:
-          'userEnteredFormat(backgroundColor,textFormat,horizontalAlignment,verticalAlignment,wrapStrategy)',
+          'userEnteredFormat(backgroundColor,textFormat,horizontalAlignment,verticalAlignment,wrapStrategy,padding)',
       },
     });
+
+    // Header row height
+    requests.push({
+      updateDimensionProperties: {
+        range: {
+          sheetId,
+          dimension: 'ROWS',
+          startIndex: 0,
+          endIndex: 1,
+        },
+        properties: { pixelSize: 40 },
+        fields: 'pixelSize',
+      },
+    });
+
+    // 3) Freeze top header row (and first 3 identifier columns on wide multi-column tabs)
+    const frozenColCount =
+      tab.key === 'users' || tab.key === 'assessments' || tab.key === 'quest21day' ? 3 : 0;
     requests.push({
       updateSheetProperties: {
         properties: {
-          sheetId: meta.sheetId,
+          sheetId,
           gridProperties: {
             frozenRowCount: 1,
+            frozenColumnCount: frozenColCount,
           },
         },
-        fields: 'gridProperties.frozenRowCount',
+        fields: 'gridProperties.frozenRowCount,gridProperties.frozenColumnCount',
       },
     });
-    requests.push({
-      autoResizeDimensions: {
-        dimensions: {
-          sheetId: meta.sheetId,
-          dimension: 'COLUMNS',
-          startIndex: 0,
-          endIndex: meta.colCount,
+
+    // 4) Special Executive Section Formatting for Overview Tab vs Standard Data Table Tabs
+    if (tab.key === 'overview') {
+      const sectionTitles = new Set([
+        'สัดส่วนอุปกรณ์ของบัญชีที่ล็อกอิน',
+        'สัดส่วนเบราว์เซอร์ของบัญชีที่ล็อกอิน',
+        'สถิติรายวันของบัญชีที่ล็อกอิน (14 วันล่าสุด)',
+      ]);
+
+      // Track contiguous table blocks (separated by blank spacer rows) for clean block borders
+      const rowKinds: ('data' | 'spacer' | 'section')[] = tab.rows.map((r) => {
+        const first = String(r[0] ?? '').trim();
+        const second = String(r[1] ?? '').trim();
+        if (!first && !second) return 'spacer';
+        if (sectionTitles.has(first)) return 'section';
+        return 'data';
+      });
+
+      // Default comfortable row height for all Overview rows
+      requests.push({
+        updateDimensionProperties: {
+          range: {
+            sheetId,
+            dimension: 'ROWS',
+            startIndex: 1,
+            endIndex: totalRows,
+          },
+          properties: { pixelSize: 30 },
+          fields: 'pixelSize',
         },
-      },
-    });
+      });
+
+      // Column-level alignment for Overview data rows:
+      // Col A: Left bold label | Col B: Center emphasized value | Col C: Left details | Col D: Left muted note
+      requests.push({
+        repeatCell: {
+          range: {
+            sheetId,
+            startRowIndex: 1,
+            endRowIndex: totalRows,
+            startColumnIndex: 0,
+            endColumnIndex: 1,
+          },
+          cell: {
+            userEnteredFormat: {
+              horizontalAlignment: 'LEFT',
+              textFormat: {
+                fontFamily: SHEET_FONT,
+                fontSize: 10,
+                bold: true,
+                foregroundColor: { red: 0.1, green: 0.16, blue: 0.25 },
+              },
+            },
+          },
+          fields: 'userEnteredFormat(horizontalAlignment,textFormat)',
+        },
+      });
+      requests.push({
+        repeatCell: {
+          range: {
+            sheetId,
+            startRowIndex: 1,
+            endRowIndex: totalRows,
+            startColumnIndex: 1,
+            endColumnIndex: 2,
+          },
+          cell: {
+            userEnteredFormat: {
+              horizontalAlignment: 'CENTER',
+              textFormat: {
+                fontFamily: SHEET_FONT,
+                fontSize: 10,
+                bold: true,
+                foregroundColor: { red: 0.07, green: 0.32, blue: 0.52 },
+              },
+            },
+          },
+          fields: 'userEnteredFormat(horizontalAlignment,textFormat)',
+        },
+      });
+      requests.push({
+        repeatCell: {
+          range: {
+            sheetId,
+            startRowIndex: 1,
+            endRowIndex: totalRows,
+            startColumnIndex: 3,
+            endColumnIndex: 4,
+          },
+          cell: {
+            userEnteredFormat: {
+              horizontalAlignment: 'LEFT',
+              textFormat: {
+                fontFamily: SHEET_FONT,
+                fontSize: 10,
+                bold: false,
+                foregroundColor: { red: 0.34, green: 0.41, blue: 0.5 },
+              },
+            },
+          },
+          fields: 'userEnteredFormat(horizontalAlignment,textFormat)',
+        },
+      });
+
+      // Track current section to center percentage column C in Device & Browser blocks
+      let currentSection = 'main';
+      let zebraCounter = 0;
+      let blockStart = 0; // Row 0 (header) starts first block
+
+      for (let i = 0; i < rowKinds.length; i++) {
+        const sheetRowIdx = i + 1;
+        const kind = rowKinds[i];
+
+        if (kind === 'spacer') {
+          // Close previous table block border cleanly
+          if (sheetRowIdx > blockStart) {
+            requests.push({
+              updateBorders: {
+                range: {
+                  sheetId,
+                  startRowIndex: blockStart,
+                  endRowIndex: sheetRowIdx,
+                  startColumnIndex: 0,
+                  endColumnIndex: colCount,
+                },
+                top: THIN_BORDER,
+                bottom: THIN_BORDER,
+                left: THIN_BORDER,
+                right: THIN_BORDER,
+                innerHorizontal: THIN_BORDER,
+                innerVertical: THIN_BORDER,
+              },
+            });
+          }
+          // Compact blank spacer row
+          requests.push({
+            updateDimensionProperties: {
+              range: {
+                sheetId,
+                dimension: 'ROWS',
+                startIndex: sheetRowIdx,
+                endIndex: sheetRowIdx + 1,
+              },
+              properties: { pixelSize: 16 },
+              fields: 'pixelSize',
+            },
+          });
+          blockStart = sheetRowIdx + 1;
+          zebraCounter = 0;
+          continue;
+        }
+
+        if (kind === 'section') {
+          const label = String(tab.rows[i]?.[0] ?? '').trim();
+          currentSection =
+            label.includes('อุปกรณ์') || label.includes('เบราว์เซอร์') ? 'breakdown' : 'daily';
+          zebraCounter = 0;
+
+          requests.push({
+            repeatCell: {
+              range: {
+                sheetId,
+                startRowIndex: sheetRowIdx,
+                endRowIndex: sheetRowIdx + 1,
+                startColumnIndex: 0,
+                endColumnIndex: colCount,
+              },
+              cell: {
+                userEnteredFormat: {
+                  backgroundColor: { red: 0.87, green: 0.93, blue: 0.98 },
+                  horizontalAlignment: 'CENTER',
+                  verticalAlignment: 'MIDDLE',
+                  textFormat: {
+                    fontFamily: SHEET_FONT,
+                    fontSize: 10,
+                    bold: true,
+                    foregroundColor: { red: 0.06, green: 0.25, blue: 0.42 },
+                  },
+                },
+              },
+              fields: 'userEnteredFormat(backgroundColor,horizontalAlignment,verticalAlignment,textFormat)',
+            },
+          });
+          // Keep first column of section header left-aligned so it reads cleanly
+          requests.push({
+            repeatCell: {
+              range: {
+                sheetId,
+                startRowIndex: sheetRowIdx,
+                endRowIndex: sheetRowIdx + 1,
+                startColumnIndex: 0,
+                endColumnIndex: 1,
+              },
+              cell: {
+                userEnteredFormat: { horizontalAlignment: 'LEFT' },
+              },
+              fields: 'userEnteredFormat.horizontalAlignment',
+            },
+          });
+          requests.push({
+            updateDimensionProperties: {
+              range: {
+                sheetId,
+                dimension: 'ROWS',
+                startIndex: sheetRowIdx,
+                endIndex: sheetRowIdx + 1,
+              },
+              properties: { pixelSize: 34 },
+              fields: 'pixelSize',
+            },
+          });
+          requests.push({
+            updateBorders: {
+              range: {
+                sheetId,
+                startRowIndex: sheetRowIdx,
+                endRowIndex: sheetRowIdx + 1,
+                startColumnIndex: 0,
+                endColumnIndex: colCount,
+              },
+              bottom: SECTION_BOTTOM_BORDER,
+            },
+          });
+          continue;
+        }
+
+        // Data row styling (gentle zebra striping + consistent alignment)
+        if (zebraCounter % 2 === 1) {
+          requests.push({
+            repeatCell: {
+              range: {
+                sheetId,
+                startRowIndex: sheetRowIdx,
+                endRowIndex: sheetRowIdx + 1,
+                startColumnIndex: 0,
+                endColumnIndex: colCount,
+              },
+              cell: {
+                userEnteredFormat: {
+                  backgroundColor: { red: 0.97, green: 0.98, blue: 0.99 },
+                },
+              },
+              fields: 'userEnteredFormat.backgroundColor',
+            },
+          });
+        }
+        if (currentSection === 'breakdown') {
+          // Center percentage values in Col C
+          requests.push({
+            repeatCell: {
+              range: {
+                sheetId,
+                startRowIndex: sheetRowIdx,
+                endRowIndex: sheetRowIdx + 1,
+                startColumnIndex: 2,
+                endColumnIndex: 3,
+              },
+              cell: {
+                userEnteredFormat: {
+                  horizontalAlignment: 'CENTER',
+                  textFormat: {
+                    fontFamily: SHEET_FONT,
+                    fontSize: 10,
+                    bold: true,
+                    foregroundColor: { red: 0.08, green: 0.45, blue: 0.35 },
+                  },
+                },
+              },
+              fields: 'userEnteredFormat(horizontalAlignment,textFormat)',
+            },
+          });
+        } else if (currentSection === 'daily') {
+          // Center Col C & Col D in 14-day daily trend for tidy readability
+          requests.push({
+            repeatCell: {
+              range: {
+                sheetId,
+                startRowIndex: sheetRowIdx,
+                endRowIndex: sheetRowIdx + 1,
+                startColumnIndex: 2,
+                endColumnIndex: 4,
+              },
+              cell: {
+                userEnteredFormat: {
+                  horizontalAlignment: 'CENTER',
+                  textFormat: {
+                    fontFamily: SHEET_FONT,
+                    fontSize: 10,
+                    bold: false,
+                    foregroundColor: { red: 0.15, green: 0.21, blue: 0.3 },
+                  },
+                },
+              },
+              fields: 'userEnteredFormat(horizontalAlignment,textFormat)',
+            },
+          });
+        }
+        zebraCounter += 1;
+      }
+
+      // Close final table block border
+      if (totalRows > blockStart) {
+        requests.push({
+          updateBorders: {
+            range: {
+              sheetId,
+              startRowIndex: blockStart,
+              endRowIndex: totalRows,
+              startColumnIndex: 0,
+              endColumnIndex: colCount,
+            },
+            top: THIN_BORDER,
+            bottom: THIN_BORDER,
+            left: THIN_BORDER,
+            right: THIN_BORDER,
+            innerHorizontal: THIN_BORDER,
+            innerVertical: THIN_BORDER,
+          },
+        });
+      }
+    } else {
+      // Standard Multi-Column Data Table Tabs
+      requests.push({
+        updateDimensionProperties: {
+          range: {
+            sheetId,
+            dimension: 'ROWS',
+            startIndex: 1,
+            endIndex: totalRows,
+          },
+          properties: { pixelSize: 30 },
+          fields: 'pixelSize',
+        },
+      });
+
+      // Zebra striping on alternating data rows (capped for API batch speed)
+      for (let r = 1; r < Math.min(totalRows, 250); r++) {
+        if (r % 2 === 0) {
+          requests.push({
+            repeatCell: {
+              range: {
+                sheetId,
+                startRowIndex: r,
+                endRowIndex: r + 1,
+                startColumnIndex: 0,
+                endColumnIndex: colCount,
+              },
+              cell: {
+                userEnteredFormat: {
+                  backgroundColor: { red: 0.97, green: 0.98, blue: 0.99 },
+                },
+              },
+              fields: 'userEnteredFormat.backgroundColor',
+            },
+          });
+        }
+      }
+
+      // Align numeric / badge / index columns centered
+      for (let c = 0; c < colCount; c++) {
+        if (isCenteredDataColumn(tab, c)) {
+          requests.push({
+            repeatCell: {
+              range: {
+                sheetId,
+                startRowIndex: 1,
+                endRowIndex: totalRows,
+                startColumnIndex: c,
+                endColumnIndex: c + 1,
+              },
+              cell: {
+                userEnteredFormat: {
+                  horizontalAlignment: 'CENTER',
+                },
+              },
+              fields: 'userEnteredFormat.horizontalAlignment',
+            },
+          });
+        }
+      }
+
+      // Clean thin borders around entire populated table
+      requests.push({
+        updateBorders: {
+          range: {
+            sheetId,
+            startRowIndex: 0,
+            endRowIndex: totalRows,
+            startColumnIndex: 0,
+            endColumnIndex: colCount,
+          },
+          top: THIN_BORDER,
+          bottom: THIN_BORDER,
+          left: THIN_BORDER,
+          right: THIN_BORDER,
+          innerHorizontal: THIN_BORDER,
+          innerVertical: THIN_BORDER,
+        },
+      });
+    }
+
+    // 5) Explicit comfortable column widths so Thai text never clips or overlaps
+    for (let c = 0; c < colCount; c++) {
+      requests.push({
+        updateDimensionProperties: {
+          range: {
+            sheetId,
+            dimension: 'COLUMNS',
+            startIndex: c,
+            endIndex: c + 1,
+          },
+          properties: {
+            pixelSize: computeColumnWidthPx(tab, c),
+          },
+          fields: 'pixelSize',
+        },
+      });
+    }
   }
+
   return requests;
 }
 
@@ -878,18 +1452,21 @@ export async function createMasterAnalyticsSpreadsheet(
     }
   );
 
-  const sheetMetaList = (created.sheets || [])
+  const sheetMetaList: SheetFormatMeta[] = (created.sheets || [])
     .map((s) => {
-      const sheetId = s.properties?.sheetId ?? 0;
+      const sheetId = s.properties?.sheetId;
       const sheetTitle = s.properties?.title || '';
       const tab = workbook.tabs.find((t) => t.title === sheetTitle);
+      if (sheetId === undefined || !tab) return null;
       return {
         sheetId,
         title: sheetTitle,
-        colCount: tab?.headers.length || 10,
+        tab,
+        gridRowCount: Math.max(80, tab.rows.length + 30),
+        gridColCount: Math.max(36, tab.headers.length + 6),
       };
     })
-    .filter((m) => m.sheetId >= 0);
+    .filter((m): m is SheetFormatMeta => m !== null);
 
   if (sheetMetaList.length > 0) {
     await googleSheetsFetch(
@@ -1028,15 +1605,27 @@ export async function updateExistingAnalyticsSpreadsheet(
     }
   );
 
-  const sheetMetaList = (meta.sheets || [])
+  const sheetMetaList: SheetFormatMeta[] = (meta.sheets || [])
     .map((s) => {
       const sheetId = s.properties?.sheetId;
       const title = s.properties?.title || '';
       const tab = workbook.tabs.find((t) => t.title === title);
       if (sheetId === undefined || !tab) return null;
-      return { sheetId, title, colCount: tab.headers.length };
+      return {
+        sheetId,
+        title,
+        tab,
+        gridRowCount: Math.max(
+          Number(s.properties?.gridProperties?.rowCount || 80),
+          tab.rows.length + 30
+        ),
+        gridColCount: Math.max(
+          Number(s.properties?.gridProperties?.columnCount || 36),
+          tab.headers.length + 6
+        ),
+      };
     })
-    .filter((m): m is { sheetId: number; title: string; colCount: number } => m !== null);
+    .filter((m): m is SheetFormatMeta => m !== null);
 
   if (sheetMetaList.length > 0) {
     await googleSheetsFetch(
