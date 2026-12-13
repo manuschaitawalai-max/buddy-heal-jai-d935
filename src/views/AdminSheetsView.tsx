@@ -28,9 +28,14 @@ import {
   authorizeWorkspaceSheetsAccess,
   checkIsAuthorizedAdmin,
   clearWorkspaceSheetsAccessToken,
+  consumeAdminRedirectResult,
   fetchAllFirebaseBackofficeData,
   getWorkspaceSheetsAccessToken,
   isAdminSignInInProgress,
+  isEmbeddedInAppBrowser,
+  isLikelyMobileBrowser,
+  isLineInAppBrowser,
+  isRunningInsideIframe,
   listAdminEmailsFromCloud,
   loadPublicAnalyticsConfig,
   PRIMARY_ADMIN_EMAILS,
@@ -88,10 +93,19 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
   const [newAdminEmail, setNewAdminEmail] = useState('');
   const [adminBusy, setAdminBusy] = useState(false);
 
+  const isMobile = useMemo(() => isLikelyMobileBrowser(), []);
+  const isInAppBrowser = useMemo(() => isEmbeddedInAppBrowser(), []);
+  const isLineBrowser = useMemo(() => isLineInAppBrowser(), []);
+  const canUseRedirectAuth = useMemo(() => !isRunningInsideIframe(), []);
+
   const standaloneAdminUrl = useMemo(() => {
-    if (typeof window === 'undefined') return '/admin';
-    return `${window.location.origin}/admin`;
+    if (typeof window === 'undefined') return '/?page=admin';
+    return `${window.location.origin}/?page=admin`;
   }, []);
+
+  const lineExternalAdminUrl = useMemo(() => {
+    return `${standaloneAdminUrl}&openExternalBrowser=1`;
+  }, [standaloneAdminUrl]);
 
   const refreshAllData = useCallback(async () => {
     setLoadingData(true);
@@ -120,9 +134,14 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
 
   useEffect(() => {
     let active = true;
-    const unsub = subscribeAdminAuth((user) => {
+    let redirectCheckDone = false;
+    let pendingAuthEvent: { received: boolean; user: FirebaseUser | null } = {
+      received: false,
+      user: null,
+    };
+
+    const applyAuthenticatedUser = (user: FirebaseUser | null, toastOnSuccess = false) => {
       if (!active) return;
-      if (isAdminSignInInProgress()) return;
       setAuthUser(user);
       setHasSheetsToken(Boolean(getWorkspaceSheetsAccessToken()));
       if (!user) {
@@ -138,23 +157,78 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
         setAuthChecking(false);
         if (ok) {
           void refreshAllData();
+          if (toastOnSuccess) {
+            onToast('✅', 'เข้าสู่ระบบหลังบ้านสำเร็จ ดึงข้อมูลสดจาก Firebase แล้ว');
+          }
         }
       });
+    };
+
+    const unsub = subscribeAdminAuth((user) => {
+      if (!active) return;
+      if (isAdminSignInInProgress()) return;
+      if (!redirectCheckDone) {
+        pendingAuthEvent = { received: true, user };
+        return;
+      }
+      applyAuthenticatedUser(user);
     });
+
+    void consumeAdminRedirectResult()
+      .then((res) => {
+        if (!active) return;
+        redirectCheckDone = true;
+        if (res.user) {
+          setHasSheetsToken(res.hasSheetsAccess || Boolean(getWorkspaceSheetsAccessToken()));
+          applyAuthenticatedUser(res.user, res.wasPending);
+          return;
+        }
+        if (res.redirectBlockedOrEmpty) {
+          setErrorBanner(
+            'เบราว์เซอร์บนมือถือจำกัดการเปลี่ยนหน้าล็อกอินอัตโนมัติ กรุณากดปุ่ม "Sign in with Google (แอดมิน)" ด้านล่างแล้วกด "อนุญาต" (Allow) หรือเปิดลิงก์นี้ใน Google Chrome / Safari ค่ะ'
+          );
+        }
+        if (pendingAuthEvent.received) {
+          applyAuthenticatedUser(pendingAuthEvent.user);
+        } else {
+          setAuthChecking(false);
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        redirectCheckDone = true;
+        const formatted = formatAuthOrSheetsError(err, 'ไม่สามารถเข้าสู่ระบบ Google บนมือถือได้');
+        if (formatted) setErrorBanner(formatted);
+        if (pendingAuthEvent.received) {
+          applyAuthenticatedUser(pendingAuthEvent.user);
+        } else {
+          setAuthChecking(false);
+        }
+      });
+
     return () => {
       active = false;
       unsub();
     };
-  }, [refreshAllData]);
+  }, [onToast, refreshAllData]);
 
   function formatAuthOrSheetsError(err: unknown, defaultMsg: string): string {
     const raw = err instanceof Error ? err.message : String(err || '');
-    if (raw.includes('popup-closed-by-user') || raw.includes('cancelled-popup-request')) return '';
+    if (
+      raw.includes('ADMIN_REDIRECT_STARTED') ||
+      raw.includes('popup-closed-by-user') ||
+      raw.includes('cancelled-popup-request')
+    ) {
+      return '';
+    }
+    if (raw.includes('disallowed_useragent')) {
+      return 'เบราว์เซอร์ในแอป LINE / Facebook บล็อกการล็อกอิน Google กรุณาคัดลอกลิงก์แล้วเปิดผ่าน Safari หรือ Google Chrome ค่ะ';
+    }
     if (raw.includes('auth/argument-error')) {
       return 'ระบบกำลังรีเฟรชการเชื่อมต่อสิทธิ์ กรุณากดปุ่มอีกครั้งค่ะ';
     }
     if (raw.includes('auth/popup-blocked')) {
-      return 'เบราว์เซอร์บล็อกหน้าต่างป๊อปอัป กรุณาเปิดอนุญาตป๊อปอัปบนแถบที่อยู่เว็บแล้วลองใหม่อีกครั้งค่ะ';
+      return 'เบราว์เซอร์บนมือถือบล็อกหน้าต่างป๊อปอัป กรุณากดปุ่ม "เข้าสู่ระบบ Google แบบเต็มหน้าจอ (สำหรับมือถือ)" หรือเปิดอนุญาตป๊อปอัปใน Safari / Chrome ค่ะ';
     }
     if (raw.includes('auth/unauthorized-domain')) {
       return 'โดเมนนี้ยังไม่ได้รับอนุญาตให้ล็อกอิน Google กรุณาเปิดผ่านลิงก์แอปหลักของระบบค่ะ';
@@ -173,10 +247,13 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
     return raw || defaultMsg;
   }
 
-  const handleGoogleAdminSignIn = async () => {
+  const handleGoogleAdminSignIn = async (preferRedirect = false) => {
     setErrorBanner(null);
     try {
-      const res = await signInAdminWithGoogle();
+      const res = await signInAdminWithGoogle({ preferRedirect });
+      if ('redirected' in res && res.redirected) {
+        return;
+      }
       setAuthUser(res.user);
       setHasSheetsToken(res.hasSheetsAccess);
       const ok = await checkIsAuthorizedAdmin(res.user);
@@ -193,10 +270,10 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
     }
   };
 
-  const handleAuthorizeSheets = async () => {
+  const handleAuthorizeSheets = async (preferRedirect = false) => {
     setErrorBanner(null);
     try {
-      await authorizeWorkspaceSheetsAccess();
+      await authorizeWorkspaceSheetsAccess({ preferRedirect });
       setHasSheetsToken(true);
       onToast('📊', 'เชื่อมต่อสิทธิ์ Google Sheets & Google Drive เรียบร้อยแล้ว');
     } catch (err) {
@@ -374,64 +451,66 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
     parseSpreadsheetIdFromInput(sheetInput) || config?.spreadsheetId || '';
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
+    <div className="min-h-screen w-full max-w-full overflow-x-hidden bg-slate-50 text-slate-900">
       {/* Top Bar */}
       <header className="sticky top-0 z-30 bg-white border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 min-h-16 py-2 sm:py-0 flex items-center justify-between gap-2 sm:gap-4">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
             <div className="w-9 h-9 rounded-lg bg-slate-900 text-white flex items-center justify-center shrink-0">
               <FileSpreadsheet className="w-5 h-5" />
             </div>
             <div className="min-w-0">
               <h1 className="text-sm sm:text-base font-bold text-slate-900 truncate">
-                Buddy Heal Jai • ระบบหลังบ้าน &amp; Google Sheets
+                Buddy Heal Jai • ระบบหลังบ้าน
               </h1>
-              <p className="text-xs text-slate-500 truncate">
-                ดึงสถิติสดจาก Firebase เฉพาะบัญชีที่ล็อกอินด้วยอีเมล/Gmail เท่านั้น (ไม่รวม Guest)
+              <p className="text-[11px] sm:text-xs text-slate-500 truncate">
+                สถิติสดจาก Firebase เฉพาะบัญชีที่ล็อกอิน (ไม่รวม Guest)
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={async () => {
                 await copyToClipboardSafe(standaloneAdminUrl);
-                onToast('📋', 'คัดลอกลิงก์ระบบหลังบ้าน (/admin) เรียบร้อยแล้ว');
+                onToast('📋', 'คัดลอกลิงก์ระบบหลังบ้านเรียบร้อยแล้ว');
               }}
               className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-medium whitespace-nowrap transition cursor-pointer"
               title="คัดลอกลิงก์ระบบหลังบ้านแยก"
             >
               <Copy className="w-3.5 h-3.5" />
-              <span>คัดลอกลิงก์ /admin</span>
+              <span>คัดลอกลิงก์หลังบ้าน</span>
             </button>
             <button
               type="button"
               onClick={onExitAdmin}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium whitespace-nowrap transition cursor-pointer"
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium whitespace-nowrap transition cursor-pointer"
             >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>กลับหน้าเว็บหลัก</span>
+              <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">กลับหน้าเว็บหลัก</span>
+              <span className="sm:hidden">หน้าหลัก</span>
             </button>
             {authUser && (
               <button
                 type="button"
                 onClick={() => void handleAdminSignOut()}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 text-slate-700 hover:text-rose-700 text-xs font-medium whitespace-nowrap transition cursor-pointer"
+                className="inline-flex items-center gap-1.5 min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 text-slate-700 hover:text-rose-700 text-xs font-medium whitespace-nowrap transition cursor-pointer"
               >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>ออกจากระบบ</span>
+                <LogOut className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">ออกจากระบบ</span>
+                <span className="sm:hidden">ออก</span>
               </button>
             )}
           </div>
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+      <main className="max-w-7xl mx-auto px-3 sm:px-6 py-5 sm:py-6 space-y-5 sm:space-y-6">
         {errorBanner && (
           <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 flex items-start gap-2.5">
             <ShieldAlert className="w-4 h-4 mt-0.5 shrink-0 text-rose-600" />
-            <div className="flex-1 text-xs sm:text-sm leading-relaxed">{errorBanner}</div>
+            <div className="flex-1 text-xs sm:text-sm leading-relaxed break-words">{errorBanner}</div>
           </div>
         )}
 
@@ -443,7 +522,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
           </div>
         ) : !authUser ? (
           /* Unauthenticated Admin Login Card */
-          <div className="max-w-lg mx-auto bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-5 mt-6 shadow-sm">
+          <div className="max-w-lg mx-auto bg-white border border-slate-200 rounded-2xl p-5 sm:p-8 space-y-5 mt-2 sm:mt-6 shadow-sm">
             <div className="space-y-2 text-center">
               <div className="w-14 h-14 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center mx-auto text-emerald-700">
                 <FileSpreadsheet className="w-8 h-8" />
@@ -455,6 +534,44 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                 ล็อกอินด้วยบัญชี Gmail แอดมิน เพื่อดูสถิติบัญชีที่สมัครใช้งานจริงจาก Firebase สร้าง/อัปเดต Google Sheets ครบทั้ง 7 แท็บ และจัดการรายชื่อแอดมิน
               </p>
             </div>
+
+            {isInAppBrowser && (
+              <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 space-y-3">
+                <div className="flex items-start gap-2.5">
+                  <Smartphone className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+                  <div className="space-y-1 text-xs leading-relaxed">
+                    <p className="font-bold text-amber-950">
+                      กรุณาเปิดลิงก์นี้ใน Safari หรือ Google Chrome
+                    </p>
+                    <p className="text-amber-900">
+                      เบราว์เซอร์ภายในแอป LINE / Facebook / Instagram บล็อกการล็อกอิน Google ตามนโยบายความปลอดภัย กรุณากดปุ่มด้านล่างหรือแตะจุด 3 จุดมุมขวาบนแล้วเลือก &ldquo;เปิดในเบราว์เซอร์เริ่มต้น&rdquo; ค่ะ
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-col gap-2">
+                  {isLineBrowser && (
+                    <a
+                      href={lineExternalAdminUrl}
+                      className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition shadow-xs"
+                    >
+                      <ExternalLink className="w-4 h-4 shrink-0" />
+                      <span>เปิดใน Safari / Chrome ทันที</span>
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await copyToClipboardSafe(standaloneAdminUrl);
+                      onToast('📋', 'คัดลอกลิงก์แล้ว นำไปวางเปิดใน Safari หรือ Chrome ได้เลย');
+                    }}
+                    className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-white hover:bg-amber-100/70 border border-amber-300 text-amber-950 font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 transition cursor-pointer"
+                  >
+                    <Copy className="w-4 h-4 shrink-0" />
+                    <span>คัดลอกลิงก์ไปเปิดใน Safari / Chrome</span>
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 space-y-1.5">
               <p className="font-bold text-slate-900">
@@ -469,41 +586,67 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
               </ul>
             </div>
 
-            {/* Official-style Sign in with Google button */}
-            <button
-              type="button"
-              onClick={() => void handleGoogleAdminSignIn()}
-              className="w-full min-h-[50px] px-4 py-3 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 font-semibold text-sm transition flex items-center justify-center gap-3 shadow-xs hover:shadow-sm active:scale-[0.99] cursor-pointer"
-            >
-              <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true" className="shrink-0">
-                <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
-                <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
-                <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
-                <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
-              </svg>
-              <span>Sign in with Google (แอดมิน)</span>
-            </button>
+            <div className="space-y-2.5">
+              {/* Official-style Sign in with Google button */}
+              <button
+                type="button"
+                onClick={() => void handleGoogleAdminSignIn(false)}
+                className="w-full min-h-[50px] px-4 py-3 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 font-semibold text-sm transition flex items-center justify-center gap-3 shadow-xs hover:shadow-sm active:scale-[0.99] cursor-pointer"
+              >
+                <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true" className="shrink-0">
+                  <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+                  <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+                  <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+                  <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+                </svg>
+                <span>Sign in with Google (แอดมิน)</span>
+              </button>
 
-            <div className="border-t border-slate-100 pt-3 text-xs text-slate-500 text-center space-y-1">
-              <p>
+              {isMobile && canUseRedirectAuth && !isInAppBrowser && (
+                <button
+                  type="button"
+                  onClick={() => void handleGoogleAdminSignIn(true)}
+                  className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs sm:text-sm transition flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Smartphone className="w-4 h-4 shrink-0" />
+                  <span>เข้าสู่ระบบ Google แบบเต็มหน้าจอ (สำหรับมือถือ)</span>
+                </button>
+              )}
+            </div>
+
+            <div className="border-t border-slate-100 pt-3 text-xs text-slate-500 text-center space-y-2">
+              <p className="break-words">
                 แอดมินหลัก:{' '}
                 <strong className="text-slate-700">{PRIMARY_ADMIN_EMAILS.join(', ')}</strong>
               </p>
-              <p className="text-[11px] text-slate-400">
-                ลิงก์ระบบหลังบ้านแยก: <span className="font-mono">{standaloneAdminUrl}</span>
-              </p>
+              <div className="flex flex-col items-center gap-1.5">
+                <p className="text-[11px] text-slate-400 break-all">
+                  ลิงก์ระบบหลังบ้านแยก: <span className="font-mono">{standaloneAdminUrl}</span>
+                </p>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await copyToClipboardSafe(standaloneAdminUrl);
+                    onToast('📋', 'คัดลอกลิงก์ระบบหลังบ้านเรียบร้อยแล้ว');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-medium transition cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>คัดลอกลิงก์หลังบ้าน</span>
+                </button>
+              </div>
             </div>
           </div>
         ) : !isAuthorized ? (
           /* Signed in but not in admin allowlist */
-          <div className="max-w-lg mx-auto bg-white border border-rose-200 rounded-xl p-6 sm:p-8 space-y-4 mt-8">
+          <div className="max-w-lg mx-auto bg-white border border-rose-200 rounded-xl p-5 sm:p-8 space-y-4 mt-4 sm:mt-8">
             <div className="flex items-start gap-3">
               <ShieldAlert className="w-6 h-6 text-rose-600 shrink-0 mt-0.5" />
-              <div className="space-y-1.5">
+              <div className="space-y-1.5 min-w-0">
                 <h2 className="text-base font-bold text-slate-900">
                   บัญชีนี้ยังไม่มีสิทธิ์เข้าใช้งานระบบหลังบ้าน
                 </h2>
-                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed break-words">
                   คุณกำลังเข้าสู่ระบบด้วยอีเมล{' '}
                   <strong className="text-slate-900">{authUser.email || 'ไม่ระบุ'}</strong>
                   {!authUser.emailVerified
@@ -515,15 +658,15 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
             <div className="flex flex-wrap gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => void handleGoogleAdminSignIn()}
-                className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium whitespace-nowrap transition cursor-pointer"
+                onClick={() => void handleGoogleAdminSignIn(false)}
+                className="min-h-[42px] px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium whitespace-nowrap transition cursor-pointer"
               >
                 เปลี่ยนบัญชี Google แอดมิน
               </button>
               <button
                 type="button"
                 onClick={onExitAdmin}
-                className="px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium whitespace-nowrap transition cursor-pointer"
+                className="min-h-[42px] px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium whitespace-nowrap transition cursor-pointer"
               >
                 กลับหน้าเว็บหลัก
               </button>
@@ -533,21 +676,21 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
           /* Authorized Admin Backoffice Dashboard */
           <>
             {/* Standalone Backoffice URL Bar */}
-            <section className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <section className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-8 h-8 rounded-lg bg-sky-50 border border-sky-200 text-sky-700 flex items-center justify-center shrink-0">
                   <Globe className="w-4 h-4" />
                 </div>
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-slate-800">
-                    ลิงก์ระบบหลังบ้านแยก (Admin Portal URL)
+                    ลิงก์ระบบหลังบ้านแยก (เปิดได้ทั้งมือถือและคอมพิวเตอร์)
                   </p>
                   <p className="text-xs font-mono text-slate-500 truncate">{standaloneAdminUrl}</p>
                 </div>
               </div>
-              <div className="flex items-center gap-2 text-xs">
-                <span className="hidden sm:inline text-slate-500">
-                  เข้าใช้งานในชื่อ: <strong className="text-slate-800">{authUser.email}</strong>
+              <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 text-xs">
+                <span className="text-slate-500 truncate max-w-full">
+                  แอดมิน: <strong className="text-slate-800">{authUser.email}</strong>
                 </span>
                 <button
                   type="button"
@@ -555,7 +698,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                     await copyToClipboardSafe(standaloneAdminUrl);
                     onToast('📋', 'คัดลอกลิงก์ระบบหลังบ้านส่งให้แอดมินท่านอื่นได้ทันที');
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-medium text-xs transition cursor-pointer"
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-medium text-xs transition cursor-pointer shrink-0"
                 >
                   <Copy className="w-3.5 h-3.5" />
                   <span>คัดลอกลิงก์หลังบ้าน</span>
@@ -564,7 +707,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
             </section>
 
             {/* Hero Action Banner: Dedicated Google Sheets Creation & Sync */}
-            <section className="bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 text-white rounded-2xl p-6 sm:p-7 shadow-lg space-y-5 border border-slate-700">
+            <section className="bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 text-white rounded-2xl p-4 sm:p-7 shadow-lg space-y-5 border border-slate-700">
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                 <div className="space-y-1.5">
                   <div className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-xs font-semibold">
@@ -600,7 +743,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                     <button
                       type="button"
                       disabled={syncingSheets}
-                      onClick={() => void handleAuthorizeSheets()}
+                      onClick={() => void handleAuthorizeSheets(false)}
                       className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-sky-400 bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold whitespace-nowrap transition shadow-sm cursor-pointer"
                     >
                       <CheckCircle2 className="w-4 h-4" />
@@ -915,15 +1058,15 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                   </div>
 
                   {activeTab && (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <div className="relative">
+                    <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                      <div className="relative w-full sm:w-56">
                         <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                         <input
                           type="text"
                           value={searchQuery}
                           onChange={(e) => setSearchQuery(e.target.value)}
                           placeholder="ค้นหาชื่อ, Gmail, คะแนน..."
-                          className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-900 w-48 sm:w-56 focus:outline-none focus:ring-2 focus:ring-slate-300"
+                          className="pl-8 pr-3 py-2 sm:py-1.5 rounded-lg border border-slate-200 text-xs text-slate-900 w-full focus:outline-none focus:ring-2 focus:ring-slate-300"
                         />
                       </div>
                       <button
@@ -1053,19 +1196,19 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                 </div>
               </div>
 
-              <form onSubmit={(e) => void handleAddAdminEmail(e)} className="flex flex-wrap gap-2">
+              <form onSubmit={(e) => void handleAddAdminEmail(e)} className="flex flex-col sm:flex-row gap-2">
                 <input
                   type="email"
                   required
                   value={newAdminEmail}
                   onChange={(e) => setNewAdminEmail(e.target.value)}
                   placeholder="กรอก Gmail แอดมินที่ต้องการเพิ่ม เช่น researcher@gmail.com"
-                  className="flex-1 min-w-[240px] rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-300"
+                  className="w-full sm:flex-1 min-w-0 min-h-[42px] rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-300"
                 />
                 <button
                   type="submit"
                   disabled={adminBusy}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold whitespace-nowrap transition disabled:opacity-50 cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold whitespace-nowrap transition disabled:opacity-50 cursor-pointer"
                 >
                   <UserPlus className="w-3.5 h-3.5" />
                   <span>เพิ่มแอดมิน</span>
@@ -1125,8 +1268,8 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
 
       {/* Explicit Confirmation Modal before Google Sheets Write */}
       {confirmAction && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-5 sm:p-6 space-y-4 shadow-xl">
             <div className="space-y-1.5">
               <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center mb-2">
                 <FileSpreadsheet className="w-5 h-5" />
@@ -1136,7 +1279,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                   ? 'ยืนยันการสร้าง Google Sheets ใหม่'
                   : 'ยืนยันการอัปเดตสถิติลง Google Sheets'}
               </h3>
-              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed break-words">
                 {confirmAction.type === 'create'
                   ? `ระบบจะสร้างไฟล์ Google Sheets ชื่อ "${confirmAction.title}" ใน Google Drive ของคุณ และเขียนข้อมูลสถิติล่าสุดจาก Firebase ครบทั้ง 7 แท็บ (เฉพาะบัญชีที่ล็อกอินเท่านั้น)`
                   : `ระบบจะดึงข้อมูลล่าสุดจาก Firebase แล้วเขียนทับข้อมูลทั้ง 7 แท็บลงในไฟล์ "${confirmAction.spreadsheetTitle}" (${confirmAction.spreadsheetId})`}
@@ -1169,12 +1312,12 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
               )}
             </div>
 
-            <div className="flex items-center justify-end gap-2.5 pt-2">
+            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
               <button
                 type="button"
                 disabled={syncingSheets}
                 onClick={() => setConfirmAction(null)}
-                className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition cursor-pointer"
+                className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition cursor-pointer"
               >
                 ยกเลิก
               </button>
@@ -1182,7 +1325,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                 type="button"
                 disabled={syncingSheets}
                 onClick={() => void executeConfirmedSheetAction()}
-                className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-sm flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                className="min-h-[42px] px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-sm flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
                 {syncingSheets ? (
                   <>

@@ -8,6 +8,8 @@ import {
   browserPopupRedirectResolver,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   sendEmailVerification,
@@ -274,29 +276,168 @@ export function subscribeAdminAuth(callback: (user: User | null) => void): () =>
   });
 }
 
+const ADMIN_REDIRECT_FLAG_KEY = 'bhj_admin_oauth_redirect_v1';
+
+export function isRunningInsideIframe(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+export function isLikelyMobileBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  if (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile|Tablet/i.test(ua)) {
+    return true;
+  }
+  if (
+    typeof navigator.platform === 'string' &&
+    navigator.platform === 'MacIntel' &&
+    typeof navigator.maxTouchPoints === 'number' &&
+    navigator.maxTouchPoints > 1
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function isLineInAppBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /\bLine\//i.test(navigator.userAgent || '');
+}
+
+export function isEmbeddedInAppBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /\b(Line\/|FBAN|FBAV|FB_IAB|Instagram|Messenger|MicroMessenger|BytedanceWebview|TikTok|musical_ly|KAKAOTALK|Snapchat)\b|;\s*wv\)/i.test(
+    ua
+  );
+}
+
+export function markAdminRedirectPending(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(ADMIN_REDIRECT_FLAG_KEY, String(Date.now()));
+  } catch {
+    // ignore storage restrictions
+  }
+}
+
+export function hasAdminRedirectPending(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const raw = window.sessionStorage.getItem(ADMIN_REDIRECT_FLAG_KEY);
+    if (!raw) return false;
+    const ts = Number(raw);
+    if (Number.isFinite(ts) && Date.now() - ts > 15 * 60 * 1000) {
+      window.sessionStorage.removeItem(ADMIN_REDIRECT_FLAG_KEY);
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function clearAdminRedirectPending(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.removeItem(ADMIN_REDIRECT_FLAG_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+function shouldFallbackToRedirect(err: unknown): boolean {
+  const code = (err as { code?: string })?.code || '';
+  const msg = err instanceof Error ? err.message : String(err || '');
+  const combined = `${code} ${msg}`;
+  return (
+    combined.includes('auth/popup-blocked') ||
+    combined.includes('auth/operation-not-supported-in-this-environment') ||
+    combined.includes('auth/internal-error') ||
+    combined.includes('auth/web-storage-unsupported')
+  );
+}
+
 let adminSignInInProgress = false;
 
 export function isAdminSignInInProgress(): boolean {
   return adminSignInInProgress;
 }
 
-export async function signInAdminWithGoogle(): Promise<{ user: User; hasSheetsAccess: boolean }> {
+export async function consumeAdminRedirectResult(): Promise<{
+  user: User | null;
+  hasSheetsAccess: boolean;
+  wasPending: boolean;
+  redirectBlockedOrEmpty: boolean;
+}> {
+  const wasPending = hasAdminRedirectPending();
+  const { adminAuth } = getAdminServices();
+  try {
+    const cred = await getRedirectResult(adminAuth, browserPopupRedirectResolver);
+    clearAdminRedirectPending();
+    if (cred?.user) {
+      const oauthCred = GoogleAuthProvider.credentialFromResult(cred);
+      const hasSheetsAccess = storeMemoryWorkspaceToken(oauthCred?.accessToken);
+      return {
+        user: cred.user,
+        hasSheetsAccess,
+        wasPending,
+        redirectBlockedOrEmpty: false,
+      };
+    }
+    return {
+      user: adminAuth.currentUser,
+      hasSheetsAccess: Boolean(getWorkspaceSheetsAccessToken()),
+      wasPending,
+      redirectBlockedOrEmpty: wasPending && !adminAuth.currentUser,
+    };
+  } catch (err) {
+    clearAdminRedirectPending();
+    throw err;
+  }
+}
+
+export async function signInAdminWithGoogle(options?: {
+  preferRedirect?: boolean;
+}): Promise<{ user: User; hasSheetsAccess: boolean; redirected?: false } | { redirected: true }> {
   const { adminAuth } = getAdminServices();
   const provider = new GoogleAuthProvider();
   WORKSPACE_SHEETS_SCOPES.forEach((scope) => provider.addScope(scope));
   provider.setCustomParameters({ prompt: 'select_account' });
+
+  const canUseRedirect = !isRunningInsideIframe();
+  if (options?.preferRedirect && canUseRedirect) {
+    markAdminRedirectPending();
+    await signInWithRedirect(adminAuth, provider, browserPopupRedirectResolver);
+    return { redirected: true };
+  }
+
   adminSignInInProgress = true;
   try {
     const cred = await signInWithPopup(adminAuth, provider, browserPopupRedirectResolver);
     const oauthCred = GoogleAuthProvider.credentialFromResult(cred);
     const hasSheetsAccess = storeMemoryWorkspaceToken(oauthCred?.accessToken);
-    return { user: cred.user, hasSheetsAccess };
+    return { user: cred.user, hasSheetsAccess, redirected: false };
+  } catch (err) {
+    if (canUseRedirect && isLikelyMobileBrowser() && shouldFallbackToRedirect(err)) {
+      markAdminRedirectPending();
+      await signInWithRedirect(adminAuth, provider, browserPopupRedirectResolver);
+      return { redirected: true };
+    }
+    throw err;
   } finally {
     adminSignInInProgress = false;
   }
 }
 
-export async function authorizeWorkspaceSheetsAccess(): Promise<string> {
+export async function authorizeWorkspaceSheetsAccess(options?: {
+  preferRedirect?: boolean;
+}): Promise<string> {
   const { adminAuth } = getAdminServices();
   const provider = new GoogleAuthProvider();
   WORKSPACE_SHEETS_SCOPES.forEach((scope) => provider.addScope(scope));
@@ -305,6 +446,14 @@ export async function authorizeWorkspaceSheetsAccess(): Promise<string> {
     prompt: 'consent select_account',
     ...(loginHint ? { login_hint: loginHint } : {}),
   });
+
+  const canUseRedirect = !isRunningInsideIframe();
+  if (options?.preferRedirect && canUseRedirect) {
+    markAdminRedirectPending();
+    await signInWithRedirect(adminAuth, provider, browserPopupRedirectResolver);
+    throw new Error('ADMIN_REDIRECT_STARTED');
+  }
+
   adminSignInInProgress = true;
   try {
     const cred = await signInWithPopup(adminAuth, provider, browserPopupRedirectResolver);
@@ -315,6 +464,13 @@ export async function authorizeWorkspaceSheetsAccess(): Promise<string> {
     }
     storeMemoryWorkspaceToken(token);
     return token;
+  } catch (err) {
+    if (canUseRedirect && isLikelyMobileBrowser() && shouldFallbackToRedirect(err)) {
+      markAdminRedirectPending();
+      await signInWithRedirect(adminAuth, provider, browserPopupRedirectResolver);
+      throw new Error('ADMIN_REDIRECT_STARTED');
+    }
+    throw err;
   } finally {
     adminSignInInProgress = false;
   }

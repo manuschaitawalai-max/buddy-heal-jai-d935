@@ -23,6 +23,7 @@ import {
   deleteJournalFromCloud,
   ensureCloudUserProfile,
   getRegisteredAppAccountInCloud,
+  hasAdminRedirectPending,
   isAppEmailUser,
   loadActiveAccountBackupFromCloud,
   loadUserCloudState,
@@ -114,12 +115,16 @@ const GUEST_ENTRY_SESSION_KEY = 'bhj_guest_entry_date_v1';
 
 function isAdminPathRequested(): boolean {
   if (typeof window === 'undefined') return false;
+  if (hasAdminRedirectPending()) return true;
   const path = window.location.pathname.toLowerCase();
-  if (/^\/(admin|admin-portal|admin-sheets)\/?$/i.test(path)) return true;
+  if (/^\/(admin|admin-portal|admin-sheets)(\/.*)?$/i.test(path)) return true;
   const params = new URLSearchParams(window.location.search);
-  if (params.get('page') === 'admin' || params.get('admin') === '1') return true;
+  const pageParam = (params.get('page') || '').trim().toLowerCase();
+  if (pageParam === 'admin' || pageParam === 'admin-portal' || params.get('admin') === '1') {
+    return true;
+  }
   const hash = window.location.hash.toLowerCase();
-  if (hash === '#/admin' || hash === '#admin') return true;
+  if (hash === '#/admin' || hash === '#admin' || hash.startsWith('#/admin/')) return true;
   return false;
 }
 
@@ -2232,9 +2237,26 @@ export default function App() {
       ? 'pretest'
       : null;
 
+  const handleOpenAdmin = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        window.history.pushState({}, '', '/admin');
+      } catch {
+        // Ignore restricted history API errors inside embedded webviews
+      }
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+    setIsAdminRoute(true);
+  }, []);
+
   const handleExitAdmin = useCallback(() => {
     if (typeof window !== 'undefined') {
-      window.history.pushState({}, '', '/');
+      try {
+        window.history.pushState({}, '', '/');
+      } catch {
+        // Ignore restricted history API errors
+      }
+      window.scrollTo({ top: 0, behavior: 'auto' });
     }
     setIsAdminRoute(false);
   }, []);
@@ -2278,6 +2300,7 @@ export default function App() {
             onSubmitEmailAuth={handleSubmitEmailAuth}
             onSendPasswordReset={handleSendPasswordReset}
             onContinueAsGuest={handleContinueAsGuest}
+            onOpenAdmin={handleOpenAdmin}
           />
         ) : gateStage === 'pretest' ? (
           <StressPreTestGate
@@ -2393,7 +2416,7 @@ export default function App() {
           </>
         )}
 
-        <footer className="mt-10 pt-5 border-t border-sky-100 text-center text-xs text-ink-muted space-y-1">
+        <footer className="mt-10 pt-5 border-t border-sky-100 text-center text-xs text-ink-muted space-y-1.5">
           <p className="font-display font-semibold text-ink">
             Buddy Heal Jai (บัดดี้ฮีลใจ) • Mind Quest &amp; 21-Day Wellbeing Challenge
           </p>
@@ -2404,6 +2427,18 @@ export default function App() {
             </a>{' '}
             (ตลอด 24 ชั่วโมง)
           </p>
+          <div className="pt-1">
+            <a
+              href="/?page=admin"
+              onClick={(e) => {
+                e.preventDefault();
+                handleOpenAdmin();
+              }}
+              className="inline-flex items-center justify-center min-h-[36px] px-3 py-1 rounded-lg text-[11px] text-slate-400 hover:text-slate-600 hover:bg-white/70 underline underline-offset-2 transition"
+            >
+              ระบบหลังบ้านสำหรับแอดมิน (/admin)
+            </a>
+          </div>
         </footer>
       </main>
 

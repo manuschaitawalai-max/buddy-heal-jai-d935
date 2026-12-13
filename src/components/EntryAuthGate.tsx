@@ -13,6 +13,7 @@ interface EntryAuthGateProps {
   }) => Promise<string | null>;
   onSendPasswordReset: (email: string) => Promise<string | null>;
   onContinueAsGuest: () => void;
+  onOpenAdmin?: () => void;
 }
 
 export function EntryAuthGate({
@@ -20,6 +21,7 @@ export function EntryAuthGate({
   onSubmitEmailAuth,
   onSendPasswordReset,
   onContinueAsGuest,
+  onOpenAdmin,
 }: EntryAuthGateProps) {
   const [mode, setMode] = useState<'login' | 'register' | 'reset'>('login');
   const [email, setEmail] = useState('');
@@ -391,13 +393,21 @@ export function EntryAuthGate({
               </p>
               <div className="pt-1 text-center">
                 <a
-                  href="/admin"
+                  href="/?page=admin"
                   onClick={(e) => {
                     e.preventDefault();
-                    window.history.pushState({}, '', '/admin');
-                    window.dispatchEvent(new PopStateEvent('popstate'));
+                    if (onOpenAdmin) {
+                      onOpenAdmin();
+                    } else {
+                      try {
+                        window.history.pushState({}, '', '/admin');
+                        window.dispatchEvent(new PopStateEvent('popstate'));
+                      } catch {
+                        window.location.href = '/?page=admin';
+                      }
+                    }
                   }}
-                  className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-slate-600 underline underline-offset-2 transition"
+                  className="inline-flex items-center justify-center gap-1 min-h-[40px] px-3 py-1.5 rounded-xl text-xs text-slate-500 hover:text-slate-700 hover:bg-slate-50 underline underline-offset-2 transition"
                 >
                   ระบบหลังบ้านสำหรับแอดมิน (/admin)
                 </a>
