@@ -605,9 +605,34 @@ export default function App() {
         void syncWithFirebaseUser(auth.currentUser);
       }
     };
+    const handleGlobalClick = (e: MouseEvent) => {
+      if (!appStateRef.current.soundEnabled) return;
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (target.closest('[data-sound-toggle="true"]')) return;
+      const interactive = target.closest(
+        'button, a[href], [role="button"], label, input[type="radio"], input[type="checkbox"]'
+      ) as HTMLElement | null;
+      if (!interactive) return;
+      if (
+        interactive.hasAttribute('disabled') ||
+        interactive.getAttribute('aria-disabled') === 'true'
+      ) {
+        return;
+      }
+      if (interactive.tagName === 'LABEL') {
+        const hasChoiceInput = Boolean(
+          interactive.querySelector('input[type="radio"], input[type="checkbox"]')
+        );
+        if (!hasChoiceInput) return;
+      }
+      soundEngine.playClick(true);
+    };
+
     window.addEventListener('online', handleOnline);
     window.addEventListener('popstate', handleRouteChange);
     window.addEventListener('hashchange', handleRouteChange);
+    document.addEventListener('click', handleGlobalClick);
 
     if (!isAdminRouteRef.current) {
       trackPageVisit('landing');
@@ -619,6 +644,7 @@ export default function App() {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('popstate', handleRouteChange);
       window.removeEventListener('hashchange', handleRouteChange);
+      document.removeEventListener('click', handleGlobalClick);
     };
   }, [syncWithFirebaseUser]);
 
@@ -637,6 +663,7 @@ export default function App() {
         showToast('🩺', 'กรุณาทำแบบประเมิน Pre-test ประจำวันให้เสร็จก่อนเข้าสู่หน้าแรกค่ะ');
         return;
       }
+      soundEngine.playPageTurn(cur.soundEnabled);
       setCurrentView(view);
       trackPageVisit(view);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -651,6 +678,7 @@ export default function App() {
     } catch {
       // Ignore storage errors
     }
+    soundEngine.playPageTurn(appStateRef.current.soundEnabled);
     setCurrentDayKey(todayKey);
     setGuestEntryDate(todayKey);
     commitLocalState((prev) => ({
@@ -670,6 +698,9 @@ export default function App() {
       ...prev,
       soundEnabled: !prev.soundEnabled,
     }));
+    if (next.soundEnabled) {
+      soundEngine.playClick(true, true);
+    }
     showToast(
       next.soundEnabled ? '🔊' : '🔇',
       next.soundEnabled ? 'เปิดเสียงเอฟเฟกต์แล้ว' : 'ปิดเสียงเอฟเฟกต์แล้ว'

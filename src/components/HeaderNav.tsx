@@ -159,6 +159,7 @@ export function HeaderNav({
 
             <button
               type="button"
+              data-sound-toggle="true"
               onClick={onToggleSound}
               className="min-h-[38px] min-w-[38px] p-1.5 sm:p-2 rounded-full bg-sky-50 hover:bg-sky-100 border border-sky-200/70 text-sky-700 transition flex items-center justify-center"
               title="เปิด/ปิดเสียงเอฟเฟกต์"

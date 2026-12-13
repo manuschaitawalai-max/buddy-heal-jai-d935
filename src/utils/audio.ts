@@ -6,6 +6,7 @@ class SoundEngine {
   private activeNodes: AudioNode[] = [];
   private activeSources: AudioScheduledSourceNode[] = [];
   private masterAmbientGain: GainNode | null = null;
+  private lastUiSoundAt = 0;
   public ambientMode: AmbientMode | null = null;
 
   private ensureCtx(): AudioContext | null {
@@ -79,6 +80,7 @@ class SoundEngine {
     try {
       const ctx = this.ensureCtx();
       if (!ctx) return;
+      this.lastUiSoundAt = performance.now();
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = type;
@@ -97,10 +99,73 @@ class SoundEngine {
 
   public playChime(soundEnabled: boolean): void {
     if (!soundEnabled) return;
+    this.lastUiSoundAt = performance.now();
     this.playTone(true, 620, 'triangle', 0.16, 0.08);
     window.setTimeout(() => {
       this.playTone(true, 780, 'sine', 0.18, 0.07);
     }, 80);
+  }
+
+  public playClick(soundEnabled: boolean, force = false): void {
+    if (!soundEnabled) return;
+    const nowMs = performance.now();
+    if (!force && nowMs - this.lastUiSoundAt < 120) return;
+    try {
+      const ctx = this.ensureCtx();
+      if (!ctx) return;
+      this.lastUiSoundAt = nowMs;
+      const now = ctx.currentTime;
+
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(680, now);
+      osc.frequency.exponentialRampToValueAtTime(860, now + 0.042);
+
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.045, now + 0.006);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.052);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.056);
+    } catch {
+      // Ignore audio errors
+    }
+  }
+
+  public playPageTurn(soundEnabled: boolean): void {
+    if (!soundEnabled) return;
+    try {
+      const ctx = this.ensureCtx();
+      if (!ctx) return;
+      this.lastUiSoundAt = performance.now();
+      const now = ctx.currentTime;
+
+      const notes = [
+        { freq: 523.25, delay: 0, dur: 0.09, peak: 0.045 },
+        { freq: 659.25, delay: 0.05, dur: 0.13, peak: 0.04 },
+      ];
+      for (const n of notes) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(n.freq, now + n.delay);
+        osc.frequency.exponentialRampToValueAtTime(n.freq * 1.04, now + n.delay + n.dur);
+
+        gain.gain.setValueAtTime(0.0001, now + n.delay);
+        gain.gain.linearRampToValueAtTime(n.peak, now + n.delay + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + n.delay + n.dur);
+
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + n.delay);
+        osc.stop(now + n.delay + n.dur + 0.01);
+      }
+    } catch {
+      // Ignore audio errors
+    }
   }
 
   private playSoftRainDrop(ctx: AudioContext, dest: AudioNode): void {
