@@ -26,7 +26,7 @@ import {
 import {
   addAdminEmailToCloud,
   authorizeWorkspaceSheetsAccess,
-  checkIsAuthorizedAdmin,
+  checkIsAuthorizedAdminDetailed,
   clearWorkspaceSheetsAccessToken,
   consumeAdminRedirectResult,
   fetchAllFirebaseBackofficeData,
@@ -44,6 +44,7 @@ import {
   signInAdminWithGoogle,
   signOutAdminFirebase,
   subscribeAdminAuth,
+  type AdminAuthCheckResult,
   type AdminEmailRecord,
   type PublicAnalyticsConfig,
 } from '../services/firebase';
@@ -72,6 +73,8 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
   const [authUser, setAuthUser] = useState<FirebaseUser | null>(null);
   const [authChecking, setAuthChecking] = useState(true);
   const [isAuthorized, setIsAuthorized] = useState(false);
+  const [authCheckResult, setAuthCheckResult] = useState<AdminAuthCheckResult | null>(null);
+  const [recheckingAuth, setRecheckingAuth] = useState(false);
   const [hasSheetsToken, setHasSheetsToken] = useState(false);
 
   const [loadingData, setLoadingData] = useState(false);
@@ -101,10 +104,20 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
   const isInAppBrowser = useMemo(() => isEmbeddedInAppBrowser(), []);
   const isLineBrowser = useMemo(() => isLineInAppBrowser(), []);
   const canUseRedirectAuth = useMemo(() => !isRunningInsideIframe(), []);
+  const isViewingDevPreview = useMemo(
+    () => typeof window !== 'undefined' && /^ais-dev-/i.test(window.location.hostname),
+    []
+  );
 
   const standaloneAdminUrl = useMemo(() => {
     if (typeof window === 'undefined') return '/?page=admin';
-    return `${window.location.origin}/?page=admin`;
+    // Convert private AI Studio dev preview origin (ais-dev-*) to the shared preview origin (ais-pre-*)
+    // so invited Gmail admins are not blocked by owner-only dev preview IAP.
+    const shareableOrigin = window.location.origin.replace(
+      /^(https?:\/\/)ais-dev-/i,
+      '$1ais-pre-'
+    );
+    return `${shareableOrigin}/?page=admin`;
   }, []);
 
   const lineExternalAdminUrl = useMemo(() => {
@@ -159,16 +172,18 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
       setHasSheetsToken(Boolean(getWorkspaceSheetsAccessToken()));
       if (!user) {
         setIsAuthorized(false);
+        setAuthCheckResult(null);
         setAuthChecking(false);
         setWorkbook(null);
         return;
       }
       setAuthChecking(true);
-      void checkIsAuthorizedAdmin(user).then((ok) => {
+      void checkIsAuthorizedAdminDetailed(user).then((result) => {
         if (!active) return;
-        setIsAuthorized(ok);
+        setAuthCheckResult(result);
+        setIsAuthorized(result.authorized);
         setAuthChecking(false);
-        if (ok) {
+        if (result.authorized) {
           void refreshAllData();
           if (toastOnSuccess) {
             onToast('✅', 'เข้าสู่ระบบหลังบ้านสำเร็จ ดึงข้อมูลสดจาก Firebase แล้ว');
@@ -282,10 +297,11 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
       }
       setAuthUser(res.user);
       setHasSheetsToken(res.hasSheetsAccess);
-      const ok = await checkIsAuthorizedAdmin(res.user);
-      setIsAuthorized(ok);
+      const result = await checkIsAuthorizedAdminDetailed(res.user);
+      setAuthCheckResult(result);
+      setIsAuthorized(result.authorized);
       setAuthChecking(false);
-      if (ok) {
+      if (result.authorized) {
         await refreshAllData();
         onToast('✅', 'เข้าสู่ระบบหลังบ้านสำเร็จ ดึงข้อมูลสดจาก Firebase แล้ว');
       }
@@ -293,6 +309,25 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
       setAuthChecking(false);
       const formatted = formatAuthOrSheetsError(err, 'ไม่สามารถเข้าสู่ระบบ Google ได้');
       if (formatted) setErrorBanner(formatted);
+    }
+  };
+
+  const handleRecheckAuthorization = async () => {
+    if (!authUser) return;
+    setRecheckingAuth(true);
+    setErrorBanner(null);
+    try {
+      const result = await checkIsAuthorizedAdminDetailed(authUser);
+      setAuthCheckResult(result);
+      setIsAuthorized(result.authorized);
+      if (result.authorized) {
+        await refreshAllData();
+        onToast('✅', 'ยืนยันสิทธิ์แอดมินสำเร็จ เข้าสู่ระบบหลังบ้านแล้ว');
+      } else {
+        onToast('⚠️', 'ยังไม่พบสิทธิ์แอดมินของบัญชีนี้บนฐานข้อมูล');
+      }
+    } finally {
+      setRecheckingAuth(false);
     }
   };
 
@@ -727,6 +762,11 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                 <p className="text-[11px] text-slate-400 break-all">
                   ลิงก์ระบบหลังบ้านแยก: <span className="font-mono">{standaloneAdminUrl}</span>
                 </p>
+                {isViewingDevPreview && (
+                  <p className="text-[11px] text-amber-700 leading-relaxed max-w-md">
+                    ระบบแปลงลิงก์ส่งต่อเป็น Shared Link (<span className="font-mono">ais-pre-...</span>) ให้อัตโนมัติเพื่อให้ Gmail แอดมินท่านอื่นเปิดเข้าได้ค่ะ
+                  </p>
+                )}
                 <button
                   type="button"
                   onClick={async () => {
@@ -743,23 +783,40 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
           </div>
         ) : !isAuthorized ? (
           /* Signed in but not in admin allowlist */
-          <div className="max-w-lg mx-auto bg-white border border-rose-200 rounded-xl p-5 sm:p-8 space-y-4 mt-4 sm:mt-8">
+          <div className="max-w-lg mx-auto bg-white border border-rose-200 rounded-xl p-5 sm:p-8 space-y-4 mt-4 sm:mt-8 shadow-xs">
             <div className="flex items-start gap-3">
               <ShieldAlert className="w-6 h-6 text-rose-600 shrink-0 mt-0.5" />
-              <div className="space-y-1.5 min-w-0">
+              <div className="space-y-2 min-w-0">
                 <h2 className="text-base font-bold text-slate-900">
                   บัญชีนี้ยังไม่มีสิทธิ์เข้าใช้งานระบบหลังบ้าน
                 </h2>
+                <div className="inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-xs text-slate-800 break-all">
+                  <span className="text-slate-500">อีเมลที่ล็อกอินอยู่:</span>
+                  <strong className="font-mono text-slate-950">
+                    {authCheckResult?.checkedEmail || authUser.email || 'ไม่ระบุ'}
+                  </strong>
+                </div>
                 <p className="text-xs sm:text-sm text-slate-600 leading-relaxed break-words">
-                  คุณกำลังเข้าสู่ระบบด้วยอีเมล{' '}
-                  <strong className="text-slate-900">{authUser.email || 'ไม่ระบุ'}</strong>
-                  {!authUser.emailVerified
-                    ? ' (ยังไม่ได้ยืนยันอีเมล)'
-                    : ' ซึ่งยังไม่อยู่ในรายชื่อแอดมิน กรุณาให้แอดมินหลักเพิ่มอีเมลนี้ในระบบหลังบ้านก่อนค่ะ'}
+                  {authCheckResult?.reason === 'unverified_email'
+                    ? 'อีเมลนี้ยังไม่ได้ยืนยันตัวตนกับ Google กรุณายืนยันอีเมลก่อนเข้าใช้งานค่ะ'
+                    : authCheckResult?.reason === 'inactive'
+                      ? 'สิทธิ์แอดมินของอีเมลนี้ถูกปิดใช้งานอยู่ กรุณาให้แอดมินหลักเพิ่มอีเมลนี้อีกครั้งค่ะ'
+                      : authCheckResult?.reason === 'error'
+                        ? `ไม่สามารถตรวจสอบสิทธิ์กับฐานข้อมูลได้ชั่วคราว (${authCheckResult.errorDetail || 'กรุณาลองกดตรวจสอบสิทธิ์อีกครั้ง'})`
+                        : 'ยังไม่พบอีเมลนี้ในรายชื่อแอดมินบนฐานข้อมูล กรุณาให้แอดมินหลักตรวจสอบตัวสะกดอีเมลให้ตรงกัน 100% (รวมจุด . ในชื่ออีเมล) แล้วกดเพิ่มอีกครั้ง จากนั้นกดปุ่ม "ตรวจสอบสิทธิ์อีกครั้ง" ด้านล่างค่ะ'}
                 </p>
               </div>
             </div>
             <div className="flex flex-wrap gap-2 pt-2">
+              <button
+                type="button"
+                disabled={recheckingAuth}
+                onClick={() => void handleRecheckAuthorization()}
+                className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap transition disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${recheckingAuth ? 'animate-spin' : ''}`} />
+                <span>{recheckingAuth ? 'กำลังตรวจสอบ...' : 'ตรวจสอบสิทธิ์อีกครั้ง'}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => void handleGoogleAdminSignIn(false)}
@@ -767,6 +824,20 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
               >
                 เปลี่ยนบัญชี Google แอดมิน
               </button>
+              {(authCheckResult?.checkedEmail || authUser.email) && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const emailToCopy = authCheckResult?.checkedEmail || authUser.email || '';
+                    await copyToClipboardSafe(emailToCopy);
+                    onToast('📋', `คัดลอกอีเมล ${emailToCopy} เรียบร้อยแล้ว`);
+                  }}
+                  className="inline-flex items-center gap-1.5 min-h-[42px] px-3.5 py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-medium whitespace-nowrap transition cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>คัดลอกอีเมลนี้</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onExitAdmin}
@@ -787,9 +858,14 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                 </div>
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-slate-800">
-                    ลิงก์ระบบหลังบ้านแยก (เปิดได้ทั้งมือถือและคอมพิวเตอร์)
+                    ลิงก์ระบบหลังบ้านแยกสำหรับส่งให้แอดมิน (เปิดได้ทั้งมือถือและคอมพิวเตอร์)
                   </p>
                   <p className="text-xs font-mono text-slate-500 truncate">{standaloneAdminUrl}</p>
+                  {isViewingDevPreview && (
+                    <p className="text-[11px] text-amber-700 mt-0.5 leading-snug">
+                      ใช้ลิงก์นี้ส่งให้แอดมินท่านอื่น (ระบบแปลงจากลิงก์ผู้พัฒนา ais-dev เป็นลิงก์แชร์ ais-pre ให้อัตโนมัติแล้วค่ะ)
+                    </p>
+                  )}
                 </div>
               </div>
               <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 text-xs">

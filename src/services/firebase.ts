@@ -1392,19 +1392,95 @@ export function toAdminEmailDocId(email: string): string {
   return email.trim().toLowerCase().replace(/[^a-z0-9]/g, '_');
 }
 
-export async function checkIsAuthorizedAdmin(user: User | null): Promise<boolean> {
-  if (!user || !user.email || !user.emailVerified) return false;
-  const lower = user.email.trim().toLowerCase();
+export interface AdminAuthCheckResult {
+  authorized: boolean;
+  reason?: 'unauthenticated' | 'unverified_email' | 'not_in_allowlist' | 'inactive' | 'error';
+  errorDetail?: string;
+  checkedEmail?: string;
+  checkedDocId?: string;
+}
+
+export async function checkIsAuthorizedAdminDetailed(
+  user: User | null
+): Promise<AdminAuthCheckResult> {
+  const rawEmail =
+    user?.email || user?.providerData?.find((provider) => Boolean(provider?.email))?.email || '';
+  const lower = rawEmail.trim().toLowerCase();
+  if (!user || !lower) {
+    return { authorized: false, reason: 'unauthenticated' };
+  }
+  const docId = toAdminEmailDocId(lower);
+  if (!user.emailVerified) {
+    return {
+      authorized: false,
+      reason: 'unverified_email',
+      checkedEmail: lower,
+      checkedDocId: docId,
+    };
+  }
   if ((PRIMARY_ADMIN_EMAILS as readonly string[]).includes(lower)) {
-    return true;
+    return {
+      authorized: true,
+      checkedEmail: lower,
+      checkedDocId: docId,
+    };
   }
   try {
+    // Force-refresh ID token so Firestore adminDb always evaluates rules with the active Gmail JWT
+    await user.getIdToken(true).catch(() => {});
     const { adminDb } = getAdminServices();
-    const snap = await getDoc(doc(adminDb, 'adminEmails', toAdminEmailDocId(lower)));
-    return snap.exists() && snap.data()?.active === true;
-  } catch {
-    return false;
+    const docRef = doc(adminDb, 'adminEmails', docId);
+    let snap;
+    try {
+      snap = await getDocFromServer(docRef);
+    } catch (serverErr) {
+      const code = String((serverErr as { code?: string })?.code || '').toLowerCase();
+      const msg = String((serverErr as { message?: string })?.message || '').toLowerCase();
+      const isOffline =
+        code.includes('unavailable') ||
+        msg.includes('offline') ||
+        msg.includes('failed to get document because the client is offline');
+      if (isOffline) {
+        snap = await getDoc(docRef);
+      } else {
+        throw serverErr;
+      }
+    }
+    if (!snap.exists()) {
+      return {
+        authorized: false,
+        reason: 'not_in_allowlist',
+        checkedEmail: lower,
+        checkedDocId: docId,
+      };
+    }
+    if (snap.data()?.active === false) {
+      return {
+        authorized: false,
+        reason: 'inactive',
+        checkedEmail: lower,
+        checkedDocId: docId,
+      };
+    }
+    return {
+      authorized: true,
+      checkedEmail: lower,
+      checkedDocId: docId,
+    };
+  } catch (err) {
+    return {
+      authorized: false,
+      reason: 'error',
+      errorDetail: err instanceof Error ? err.message : String(err || 'unknown-error'),
+      checkedEmail: lower,
+      checkedDocId: docId,
+    };
   }
+}
+
+export async function checkIsAuthorizedAdmin(user: User | null): Promise<boolean> {
+  const result = await checkIsAuthorizedAdminDetailed(user);
+  return result.authorized;
 }
 
 export interface PublicAnalyticsConfig {

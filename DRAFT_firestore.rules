@@ -729,11 +729,11 @@ service cloud.firestore {
     // Admin Allowlist (Primary admin + invited admins)
     match /adminEmails/{emailDocId} {
       allow get: if isValidId(emailDocId) && (
-        isAdmin() ||
         (request.auth != null &&
          request.auth.token.email_verified == true &&
          request.auth.token.email is string &&
-         emailDocId == adminDocIdForEmail(request.auth.token.email))
+         emailDocId == adminDocIdForEmail(request.auth.token.email)) ||
+        isAdmin()
       );
       allow list: if isAdmin();
       allow create: if isValidId(emailDocId) &&
