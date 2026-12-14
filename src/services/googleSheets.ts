@@ -1,5 +1,21 @@
-import type { BackofficeUserRecord, FirebaseBackofficeSnapshot } from './firebase';
-import { formatThaiDateFromKey, formatThaiDateTime, isUniversityEmail } from '../utils/helpers';
+import type {
+  BackofficeFeedbackRecord,
+  BackofficeMoodLogRecord,
+  BackofficeStressLogRecord,
+  BackofficeUserRecord,
+  FirebaseBackofficeSnapshot,
+} from './firebase';
+import type { AppState } from '../types/app';
+import {
+  formatThaiDateFromKey,
+  formatThaiDateTime,
+  get21DayStats,
+  getUnlockedStage,
+  isDefaultPlaceholderName,
+  isUniversityEmail,
+  normalizeWeeklyQuestWeeks,
+} from '../utils/helpers';
+import { classifyStressTier } from '../utils/stressSegmentation';
 
 // Kept as lightweight no-ops so existing view callers stay compatible.
 // Per requirement, backoffice analytics and Google Sheets strictly track
@@ -351,68 +367,8 @@ export function buildMasterAnalyticsFromFirebase(
     key: 'users',
     title: 'รายชื่อบัญชี_Users',
     description: 'ข้อมูลครบทุกมิติของทุกบัญชีที่สมัครและล็อกอินด้วยอีเมล/Gmail (Username + Email, PDPA, พลังใจ, อารมณ์, ความเครียด, เควส, อุปกรณ์)',
-    headers: [
-      'ลำดับ',
-      'ชื่อผู้ใช้งาน (Username)',
-      'อีเมลที่ล็อกอิน (Email / Gmail)',
-      'Gmail ที่ผูกซิงค์ (Linked Gmail)',
-      'ประเภทบัญชี',
-      'สถานะ PDPA',
-      'วัน-เวลายินยอม PDPA',
-      'อุปกรณ์ที่ใช้',
-      'เบราว์เซอร์ / ระบบปฏิบัติการ',
-      'คะแนนพลังใจ (Heart Points)',
-      'กิจกรรมฮีลใจ (ครั้ง)',
-      'จำนวนไดอารี่ใจ',
-      'ข้อความเสริมพลังใจที่ชอบ',
-      'อารมณ์ล่าสุด',
-      'ความสดใสล่าสุด (1-5)',
-      'ความสดใสเฉลี่ย (1-5)',
-      'จำนวนเช็กอินอารมณ์',
-      'ระดับความเครียดล่าสุด',
-      'Pre-test T-PSS-10 (/40)',
-      'Post-test T-PSS-10 (/40)',
-      'ผลต่างความเครียด (Pre - Post)',
-      'Mind Quest (เกม/ด่าน)',
-      '21-Day Challenge (วัน)',
-      'ใบรับรอง 21 วัน',
-      'วิธีผ่อนคลายที่ชอบ',
-      'โน้ตวิธีผ่อนคลาย',
-      'วันที่สมัคร/สร้างบัญชี',
-      'ใช้งานล่าสุด',
-      'รหัสบัญชี (UID)',
-    ],
-    rows: users.map((u, idx) => [
-      idx + 1,
-      u.name,
-      u.email,
-      u.linkedGmail || '-',
-      formatProviderTh(u.authProvider, u.email, u.linkedGmail),
-      u.pdpaAccepted ? 'ยินยอมแล้ว' : 'ยังไม่ยินยอม',
-      fmtTs(u.pdpaAcceptedAt),
-      u.deviceType || '-',
-      u.userAgentSummary || u.browserType || '-',
-      u.points,
-      u.healingActivities,
-      u.journalCount,
-      u.favoriteAffirmationsCount,
-      u.latestMoodLabel || '-',
-      u.latestMoodScore > 0 ? u.latestMoodScore : '-',
-      u.moodAvgScore > 0 ? u.moodAvgScore : '-',
-      u.moodCount,
-      formatStressTierTh(u.lastStressTier),
-      u.preStressScore >= 0 ? u.preStressScore : '-',
-      u.postStressScore >= 0 ? u.postStressScore : '-',
-      u.preStressScore >= 0 && u.postStressScore >= 0 ? u.stressDiff : '-',
-      `${u.mindQuestCompletedGames.length}/6 (ด่าน ${u.mindQuestUnlockedStage})`,
-      `${u.challenge21CompletedCount}/21 (ข้าม ${u.challenge21SkippedCount})`,
-      u.unlockedCert ? `ปลดล็อกแล้ว${u.certCompletedDate ? ` (${u.certCompletedDate})` : ''}` : 'ยังไม่ปลดล็อก',
-      u.preferredMethod || '-',
-      u.preferredMethodNote || '-',
-      fmtTs(u.createdAtMs),
-      fmtTs(u.lastActiveAt || u.updatedAtMs),
-      u.uid,
-    ]),
+    headers: USERS_SHEET_HEADERS,
+    rows: users.map((u, idx) => buildUsersSheetRow(u, idx + 1)),
   };
 
   // 3. Complete Assessments Sheet (29 columns — includes every item-level answer array!)
@@ -420,68 +376,8 @@ export function buildMasterAnalyticsFromFirebase(
     key: 'assessments',
     title: 'ผลประเมินครบชุด_Assessments',
     description: 'คะแนนและคำตอบรายข้อครบทุกชุด (T-PSS-10 Pre/Post 10 ข้อ, แบบประเมิน 2 ก่อน/หลัง 12 ข้อ, แบบประเมิน 3 8 ข้อ, วิจัย 5 ข้อ)',
-    headers: [
-      'ลำดับ',
-      'ชื่อผู้ใช้งาน (Username)',
-      'อีเมล (Email / Gmail)',
-      'ประเภทบัญชี',
-      'วัน-เวลา Pre T-PSS-10',
-      'คะแนน Pre (/40)',
-      'คัดกรองความปลอดภัย Pre (0-2)',
-      'ระดับความเครียด Pre',
-      'คำตอบ Pre T-PSS-10 (10 ข้อ)',
-      'วัน-เวลา Post T-PSS-10',
-      'คะแนน Post (/40)',
-      'คัดกรองความปลอดภัย Post (0-2)',
-      'ระดับความเครียด Post',
-      'คำตอบ Post T-PSS-10 (10 ข้อ)',
-      'ผลต่างความเครียด (Pre - Post)',
-      'การแปลผล T-PSS-10',
-      'แบบประเมิน 2 ก่อน (รวม/60)',
-      'แบบประเมิน 2 ก่อน (เฉลี่ย)',
-      'คำตอบแบบประเมิน 2 ก่อน (12 ข้อ)',
-      'แบบประเมิน 2 หลัง (รวม/60)',
-      'แบบประเมิน 2 หลัง (เฉลี่ย)',
-      'ผลต่างแบบประเมิน 2 (Post - Pre)',
-      'คำตอบแบบประเมิน 2 หลัง (12 ข้อ)',
-      'แบบประเมิน 3 ประสบการณ์ (รวม/40)',
-      'แบบประเมิน 3 (เฉลี่ย)',
-      'คำตอบแบบประเมิน 3 (8 ข้อ)',
-      'แบบประเมินวิจัย 5 ข้อ (รวม/25)',
-      'คำตอบวิจัย 5 ข้อ',
-      'สิ่งที่ต้องการให้ดูแลใจ (Needs)',
-    ],
-    rows: users.map((u, idx) => [
-      idx + 1,
-      u.name,
-      u.email,
-      formatProviderTh(u.authProvider, u.email, u.linkedGmail),
-      fmtTs(u.preStressAt),
-      u.preStressScore >= 0 ? u.preStressScore : '-',
-      u.preStressScore >= 0 ? u.preStressSafety : '-',
-      formatStressTierTh(u.preStressTier),
-      formatAnswersList(u.preStressAnswers),
-      fmtTs(u.postStressAt),
-      u.postStressScore >= 0 ? u.postStressScore : '-',
-      u.postStressScore >= 0 ? u.postStressSafety : '-',
-      formatStressTierTh(u.postStressTier),
-      formatAnswersList(u.postStressAnswers),
-      u.preStressScore >= 0 && u.postStressScore >= 0 ? u.stressDiff : '-',
-      formatDiffText(u.preStressScore, u.postStressScore),
-      u.a2PreTotal > 0 ? u.a2PreTotal : '-',
-      u.a2PreMean > 0 ? u.a2PreMean : '-',
-      formatAnswersList(u.a2PreAnswers),
-      u.a2PostTotal > 0 ? u.a2PostTotal : '-',
-      u.a2PostMean > 0 ? u.a2PostMean : '-',
-      u.a2PreTotal > 0 && u.a2PostTotal > 0 ? u.a2PostTotal - u.a2PreTotal : '-',
-      formatAnswersList(u.a2PostAnswers),
-      u.a3Total > 0 ? u.a3Total : '-',
-      u.a3Mean > 0 ? u.a3Mean : '-',
-      formatAnswersList(u.a3Answers),
-      u.researchTotal > 0 ? u.researchTotal : '-',
-      formatAnswersList(u.researchAnswers),
-      u.userNeeds.length > 0 ? u.userNeeds.join(', ') : '-',
-    ]),
+    headers: ASSESSMENTS_SHEET_HEADERS,
+    rows: users.map((u, idx) => buildAssessmentsSheetRow(u, idx + 1)),
   };
 
   // 4. Mood Check-in Logs (Logged-In Accounts Only)
@@ -489,30 +385,8 @@ export function buildMasterAnalyticsFromFirebase(
     key: 'moods',
     title: 'เช็กอินอารมณ์_Moods',
     description: 'ประวัติการเช็กอินอารมณ์รายครั้ง อีโมจิ ระดับความสดใส (1-5) แท็กสถานการณ์ และบันทึกเพิ่มเติมของบัญชีที่ล็อกอิน',
-    headers: [
-      'ลำดับ',
-      'วัน-เวลาบันทึกอารมณ์',
-      'ชื่อผู้ใช้งาน (Username)',
-      'อีเมล (Email / Gmail)',
-      'ประเภทบัญชี',
-      'อีโมจิ',
-      'สถานะอารมณ์',
-      'ระดับความสดใส (1-5)',
-      'แท็กสถานการณ์ (Tags)',
-      'บันทึกเพิ่มเติม (Note)',
-    ],
-    rows: moodLogs.map((m, idx) => [
-      idx + 1,
-      fmtTs(m.timestamp),
-      m.userName,
-      m.userEmail,
-      formatProviderTh(m.authProvider, m.userEmail),
-      m.emoji,
-      m.label,
-      m.score,
-      m.tags.length > 0 ? m.tags.join(', ') : '-',
-      m.note || '-',
-    ]),
+    headers: MOODS_SHEET_HEADERS,
+    rows: moodLogs.map((m, idx) => buildMoodsSheetRow(m, idx + 1)),
   };
 
   // 5. Chronological Stress Logs (Logged-In Accounts Only)
@@ -520,32 +394,8 @@ export function buildMasterAnalyticsFromFirebase(
     key: 'stressLogs',
     title: 'ประวัติความเครียด_StressLogs',
     description: 'ประวัติการทำแบบทดสอบความเครียด T-PSS-10 รายครั้ง (Pre-test & Post-test) พร้อมคำตอบครบทั้ง 10 ข้อ',
-    headers: [
-      'ลำดับ',
-      'วัน-เวลาทำแบบทดสอบ',
-      'ชื่อผู้ใช้งาน (Username)',
-      'อีเมล (Email / Gmail)',
-      'ประเภทบัญชี',
-      'ระยะการทดสอบ',
-      'คะแนน T-PSS-10 (/40)',
-      'คะแนนคัดกรองความปลอดภัย (0-2)',
-      'ระดับความเครียด',
-      'ความต้องการดูแลใจ (Needs)',
-      'คำตอบ 10 ข้อ',
-    ],
-    rows: stressLogs.map((s, idx) => [
-      idx + 1,
-      fmtTs(s.timestamp),
-      s.userName,
-      s.userEmail,
-      formatProviderTh(s.authProvider, s.userEmail),
-      s.phase === 'pre' ? 'Pre-test (ก่อนทำกิจกรรม)' : 'Post-test (หลังทำกิจกรรม)',
-      s.score,
-      s.safety,
-      formatStressTierTh(s.tier),
-      s.needs.length > 0 ? s.needs.join(', ') : '-',
-      formatAnswersList(s.answers),
-    ]),
+    headers: STRESS_LOGS_SHEET_HEADERS,
+    rows: stressLogs.map((s, idx) => buildStressLogsSheetRow(s, idx + 1)),
   };
 
   // 6. Mind Quest, Relaxation Games & 21-Day Challenge (Logged-In Accounts Only — replaces Guest Visits tab!)
@@ -553,50 +403,8 @@ export function buildMasterAnalyticsFromFirebase(
     key: 'quest21day',
     title: 'เควสและ21วัน_Quest21Day',
     description: 'รายละเอียดเกม Mind Quest 6 เกม, รอบฝึกหายใจพุท-โธ, แผนดูแลใจ, 21-Day Challenge, เควสรายสัปดาห์ และใบรับรองของบัญชีที่ล็อกอิน',
-    headers: [
-      'ลำดับ',
-      'ชื่อผู้ใช้งาน (Username)',
-      'อีเมล (Email / Gmail)',
-      'คะแนนพลังใจ (Heart Points)',
-      'กิจกรรมฮีลใจสะสม (ครั้ง)',
-      'Mind Quest ที่ผ่าน (/6)',
-      'รายชื่อเกม Mind Quest ที่ผ่าน',
-      'ด่านที่ปลดล็อก (1-3)',
-      'คะแนน Mind Quest',
-      'รอบฝึกหายใจพุท-โธ (รอบ)',
-      'สิ่งที่ภูมิใจในตัวเองล่าสุด',
-      'แผนดูแลตัวเองล่าสุด',
-      '21-Day ทำสำเร็จ (วัน/21)',
-      '21-Day ข้าม (วัน)',
-      'วันเริ่มรอบ 21-Day',
-      'รายการวันที่ทำ 21-Day สำเร็จ',
-      'เควสรายสัปดาห์ที่ผ่าน',
-      'สถานะใบรับรอง 21 วัน',
-      'วิธีผ่อนคลายที่ชอบ & โน้ต',
-    ],
-    rows: users.map((u, idx) => [
-      idx + 1,
-      u.name,
-      u.email,
-      u.points,
-      u.healingActivities,
-      `${u.mindQuestCompletedGames.length}/6`,
-      formatMindQuestGamesList(u.mindQuestCompletedGames),
-      `ด่าน ${u.mindQuestUnlockedStage}`,
-      u.mindQuestScore,
-      u.mindQuestPuthoCycles,
-      u.mindQuestLastProudText || '-',
-      u.mindQuestLastSelfCare || '-',
-      `${u.challenge21CompletedCount}/21`,
-      u.challenge21SkippedCount,
-      u.challenge21CycleStart || '-',
-      u.challenge21CompletedDates.length > 0 ? u.challenge21CompletedDates.join(', ') : '-',
-      formatWeeklyQuests(u.weeklyQuestWeeks),
-      u.unlockedCert ? `ปลดล็อกแล้ว${u.certCompletedDate ? ` (${u.certCompletedDate})` : ''}` : 'ยังไม่ปลดล็อก',
-      u.preferredMethod
-        ? `${u.preferredMethod}${u.preferredMethodNote ? ` (${u.preferredMethodNote})` : ''}`
-        : u.preferredMethodNote || '-',
-    ]),
+    headers: QUEST21_SHEET_HEADERS,
+    rows: users.map((u, idx) => buildQuest21SheetRow(u, idx + 1)),
   };
 
   // 7. UAT & Referral Feedbacks (Logged-In Accounts Only)
@@ -604,30 +412,8 @@ export function buildMasterAnalyticsFromFirebase(
     key: 'feedback',
     title: 'ประเมินUATและส่งต่อ_Feedback',
     description: 'ผลประเมินการใช้งานจริง (UAT) และประวัติคำขอปรึกษา/ส่งต่อดูแลใจรายบุคคลของบัญชีที่ล็อกอิน',
-    headers: [
-      'ลำดับ',
-      'วัน-เวลา',
-      'ประเภทข้อมูล',
-      'ชื่อผู้ใช้งาน (Username)',
-      'อีเมล (Email / Gmail)',
-      'บทบาท / ช่องทางที่ขอรับบริการ',
-      'คะแนนความพึงพอใจ / ความเร่งด่วน',
-      'หมวดหมู่ / ปัญหา',
-      'ข้อเสนอแนะ / รายละเอียด',
-      'อุปกรณ์ที่ใช้',
-    ],
-    rows: feedbackLogs.map((f, idx) => [
-      idx + 1,
-      fmtTs(f.timestamp),
-      f.type === 'uat_feedback' ? 'ประเมินการใช้งาน UAT' : 'คำขอปรึกษา/ส่งต่อ',
-      f.userName,
-      f.userEmail,
-      f.roleOrChannel || '-',
-      f.scoreOrUrgency || '-',
-      f.issueType || '-',
-      f.commentOrNote || '-',
-      f.deviceInfo || '-',
-    ]),
+    headers: FEEDBACK_SHEET_HEADERS,
+    rows: feedbackLogs.map((f, idx) => buildFeedbackSheetRow(f, idx + 1)),
   };
 
   return {
@@ -1680,4 +1466,1092 @@ export function formatTabAsTsv(tab: AnalyticsSheetTab): string {
     tab.headers.map(sanitize).join('\t'),
     ...tab.rows.map((r) => r.map(sanitize).join('\t')),
   ].join('\n');
+}
+
+const USERS_SHEET_HEADERS = [
+  'ลำดับ',
+  'ชื่อผู้ใช้งาน (Username)',
+  'อีเมลที่ล็อกอิน (Email / Gmail)',
+  'Gmail ที่ผูกซิงค์ (Linked Gmail)',
+  'ประเภทบัญชี',
+  'สถานะ PDPA',
+  'วัน-เวลายินยอม PDPA',
+  'อุปกรณ์ที่ใช้',
+  'เบราว์เซอร์ / ระบบปฏิบัติการ',
+  'คะแนนพลังใจ (Heart Points)',
+  'กิจกรรมฮีลใจ (ครั้ง)',
+  'จำนวนไดอารี่ใจ',
+  'ข้อความเสริมพลังใจที่ชอบ',
+  'อารมณ์ล่าสุด',
+  'ความสดใสล่าสุด (1-5)',
+  'ความสดใสเฉลี่ย (1-5)',
+  'จำนวนเช็กอินอารมณ์',
+  'ระดับความเครียดล่าสุด',
+  'Pre-test T-PSS-10 (/40)',
+  'Post-test T-PSS-10 (/40)',
+  'ผลต่างความเครียด (Pre - Post)',
+  'Mind Quest (เกม/ด่าน)',
+  '21-Day Challenge (วัน)',
+  'ใบรับรอง 21 วัน',
+  'วิธีผ่อนคลายที่ชอบ',
+  'โน้ตวิธีผ่อนคลาย',
+  'วันที่สมัคร/สร้างบัญชี',
+  'ใช้งานล่าสุด',
+  'รหัสบัญชี (UID)',
+];
+
+const ASSESSMENTS_SHEET_HEADERS = [
+  'ลำดับ',
+  'ชื่อผู้ใช้งาน (Username)',
+  'อีเมล (Email / Gmail)',
+  'ประเภทบัญชี',
+  'วัน-เวลา Pre T-PSS-10',
+  'คะแนน Pre (/40)',
+  'คัดกรองความปลอดภัย Pre (0-2)',
+  'ระดับความเครียด Pre',
+  'คำตอบ Pre T-PSS-10 (10 ข้อ)',
+  'วัน-เวลา Post T-PSS-10',
+  'คะแนน Post (/40)',
+  'คัดกรองความปลอดภัย Post (0-2)',
+  'ระดับความเครียด Post',
+  'คำตอบ Post T-PSS-10 (10 ข้อ)',
+  'ผลต่างความเครียด (Pre - Post)',
+  'การแปลผล T-PSS-10',
+  'แบบประเมิน 2 ก่อน (รวม/60)',
+  'แบบประเมิน 2 ก่อน (เฉลี่ย)',
+  'คำตอบแบบประเมิน 2 ก่อน (12 ข้อ)',
+  'แบบประเมิน 2 หลัง (รวม/60)',
+  'แบบประเมิน 2 หลัง (เฉลี่ย)',
+  'ผลต่างแบบประเมิน 2 (Post - Pre)',
+  'คำตอบแบบประเมิน 2 หลัง (12 ข้อ)',
+  'แบบประเมิน 3 ประสบการณ์ (รวม/40)',
+  'แบบประเมิน 3 (เฉลี่ย)',
+  'คำตอบแบบประเมิน 3 (8 ข้อ)',
+  'แบบประเมินวิจัย 5 ข้อ (รวม/25)',
+  'คำตอบวิจัย 5 ข้อ',
+  'สิ่งที่ต้องการให้ดูแลใจ (Needs)',
+];
+
+const MOODS_SHEET_HEADERS = [
+  'ลำดับ',
+  'วัน-เวลาบันทึกอารมณ์',
+  'ชื่อผู้ใช้งาน (Username)',
+  'อีเมล (Email / Gmail)',
+  'ประเภทบัญชี',
+  'อีโมจิ',
+  'สถานะอารมณ์',
+  'ระดับความสดใส (1-5)',
+  'แท็กสถานการณ์ (Tags)',
+  'บันทึกเพิ่มเติม (Note)',
+];
+
+const STRESS_LOGS_SHEET_HEADERS = [
+  'ลำดับ',
+  'วัน-เวลาทำแบบทดสอบ',
+  'ชื่อผู้ใช้งาน (Username)',
+  'อีเมล (Email / Gmail)',
+  'ประเภทบัญชี',
+  'ระยะการทดสอบ',
+  'คะแนน T-PSS-10 (/40)',
+  'คะแนนคัดกรองความปลอดภัย (0-2)',
+  'ระดับความเครียด',
+  'ความต้องการดูแลใจ (Needs)',
+  'คำตอบ 10 ข้อ',
+];
+
+const QUEST21_SHEET_HEADERS = [
+  'ลำดับ',
+  'ชื่อผู้ใช้งาน (Username)',
+  'อีเมล (Email / Gmail)',
+  'คะแนนพลังใจ (Heart Points)',
+  'กิจกรรมฮีลใจสะสม (ครั้ง)',
+  'Mind Quest ที่ผ่าน (/6)',
+  'รายชื่อเกม Mind Quest ที่ผ่าน',
+  'ด่านที่ปลดล็อก (1-3)',
+  'คะแนน Mind Quest',
+  'รอบฝึกหายใจพุท-โธ (รอบ)',
+  'สิ่งที่ภูมิใจในตัวเองล่าสุด',
+  'แผนดูแลตัวเองล่าสุด',
+  '21-Day ทำสำเร็จ (วัน/21)',
+  '21-Day ข้าม (วัน)',
+  'วันเริ่มรอบ 21-Day',
+  'รายการวันที่ทำ 21-Day สำเร็จ',
+  'เควสรายสัปดาห์ที่ผ่าน',
+  'สถานะใบรับรอง 21 วัน',
+  'วิธีผ่อนคลายที่ชอบ & โน้ต',
+];
+
+const FEEDBACK_SHEET_HEADERS = [
+  'ลำดับ',
+  'วัน-เวลา',
+  'ประเภทข้อมูล',
+  'ชื่อผู้ใช้งาน (Username)',
+  'อีเมล (Email / Gmail)',
+  'บทบาท / ช่องทางที่ขอรับบริการ',
+  'คะแนนความพึงพอใจ / ความเร่งด่วน',
+  'หมวดหมู่ / ปัญหา',
+  'ข้อเสนอแนะ / รายละเอียด',
+  'อุปกรณ์ที่ใช้',
+];
+
+function buildUsersSheetRow(u: BackofficeUserRecord, rowNum: number | string): SheetCellValue[] {
+  return [
+    rowNum,
+    u.name,
+    u.email,
+    u.linkedGmail || '-',
+    formatProviderTh(u.authProvider, u.email, u.linkedGmail),
+    u.pdpaAccepted ? 'ยินยอมแล้ว' : 'ยังไม่ยินยอม',
+    fmtTs(u.pdpaAcceptedAt),
+    u.deviceType || '-',
+    u.userAgentSummary || u.browserType || '-',
+    u.points,
+    u.healingActivities,
+    u.journalCount,
+    u.favoriteAffirmationsCount,
+    u.latestMoodLabel || '-',
+    u.latestMoodScore > 0 ? u.latestMoodScore : '-',
+    u.moodAvgScore > 0 ? u.moodAvgScore : '-',
+    u.moodCount,
+    formatStressTierTh(u.lastStressTier),
+    u.preStressScore >= 0 ? u.preStressScore : '-',
+    u.postStressScore >= 0 ? u.postStressScore : '-',
+    u.preStressScore >= 0 && u.postStressScore >= 0 ? u.stressDiff : '-',
+    `${u.mindQuestCompletedGames.length}/6 (ด่าน ${u.mindQuestUnlockedStage})`,
+    `${u.challenge21CompletedCount}/21 (ข้าม ${u.challenge21SkippedCount})`,
+    u.unlockedCert
+      ? `ปลดล็อกแล้ว${u.certCompletedDate ? ` (${u.certCompletedDate})` : ''}`
+      : 'ยังไม่ปลดล็อก',
+    u.preferredMethod || '-',
+    u.preferredMethodNote || '-',
+    fmtTs(u.createdAtMs),
+    fmtTs(u.lastActiveAt || u.updatedAtMs),
+    u.uid,
+  ];
+}
+
+function buildAssessmentsSheetRow(
+  u: BackofficeUserRecord,
+  rowNum: number | string
+): SheetCellValue[] {
+  return [
+    rowNum,
+    u.name,
+    u.email,
+    formatProviderTh(u.authProvider, u.email, u.linkedGmail),
+    fmtTs(u.preStressAt),
+    u.preStressScore >= 0 ? u.preStressScore : '-',
+    u.preStressScore >= 0 ? u.preStressSafety : '-',
+    formatStressTierTh(u.preStressTier),
+    formatAnswersList(u.preStressAnswers),
+    fmtTs(u.postStressAt),
+    u.postStressScore >= 0 ? u.postStressScore : '-',
+    u.postStressScore >= 0 ? u.postStressSafety : '-',
+    formatStressTierTh(u.postStressTier),
+    formatAnswersList(u.postStressAnswers),
+    u.preStressScore >= 0 && u.postStressScore >= 0 ? u.stressDiff : '-',
+    formatDiffText(u.preStressScore, u.postStressScore),
+    u.a2PreTotal > 0 ? u.a2PreTotal : '-',
+    u.a2PreMean > 0 ? u.a2PreMean : '-',
+    formatAnswersList(u.a2PreAnswers),
+    u.a2PostTotal > 0 ? u.a2PostTotal : '-',
+    u.a2PostMean > 0 ? u.a2PostMean : '-',
+    u.a2PreTotal > 0 && u.a2PostTotal > 0 ? u.a2PostTotal - u.a2PreTotal : '-',
+    formatAnswersList(u.a2PostAnswers),
+    u.a3Total > 0 ? u.a3Total : '-',
+    u.a3Mean > 0 ? u.a3Mean : '-',
+    formatAnswersList(u.a3Answers),
+    u.researchTotal > 0 ? u.researchTotal : '-',
+    formatAnswersList(u.researchAnswers),
+    u.userNeeds.length > 0 ? u.userNeeds.join(', ') : '-',
+  ];
+}
+
+function buildMoodsSheetRow(m: BackofficeMoodLogRecord, rowNum: number | string): SheetCellValue[] {
+  return [
+    rowNum,
+    fmtTs(m.timestamp),
+    m.userName,
+    m.userEmail,
+    formatProviderTh(m.authProvider, m.userEmail),
+    m.emoji,
+    m.label,
+    m.score,
+    m.tags.length > 0 ? m.tags.join(', ') : '-',
+    m.note || '-',
+  ];
+}
+
+function buildStressLogsSheetRow(
+  s: BackofficeStressLogRecord,
+  rowNum: number | string
+): SheetCellValue[] {
+  return [
+    rowNum,
+    fmtTs(s.timestamp),
+    s.userName,
+    s.userEmail,
+    formatProviderTh(s.authProvider, s.userEmail),
+    s.phase === 'pre' ? 'Pre-test (ก่อนทำกิจกรรม)' : 'Post-test (หลังทำกิจกรรม)',
+    s.score,
+    s.safety,
+    formatStressTierTh(s.tier),
+    s.needs.length > 0 ? s.needs.join(', ') : '-',
+    formatAnswersList(s.answers),
+  ];
+}
+
+function buildQuest21SheetRow(u: BackofficeUserRecord, rowNum: number | string): SheetCellValue[] {
+  return [
+    rowNum,
+    u.name,
+    u.email,
+    u.points,
+    u.healingActivities,
+    `${u.mindQuestCompletedGames.length}/6`,
+    formatMindQuestGamesList(u.mindQuestCompletedGames),
+    `ด่าน ${u.mindQuestUnlockedStage}`,
+    u.mindQuestScore,
+    u.mindQuestPuthoCycles,
+    u.mindQuestLastProudText || '-',
+    u.mindQuestLastSelfCare || '-',
+    `${u.challenge21CompletedCount}/21`,
+    u.challenge21SkippedCount,
+    u.challenge21CycleStart || '-',
+    u.challenge21CompletedDates.length > 0 ? u.challenge21CompletedDates.join(', ') : '-',
+    formatWeeklyQuests(u.weeklyQuestWeeks),
+    u.unlockedCert
+      ? `ปลดล็อกแล้ว${u.certCompletedDate ? ` (${u.certCompletedDate})` : ''}`
+      : 'ยังไม่ปลดล็อก',
+    u.preferredMethod
+      ? `${u.preferredMethod}${u.preferredMethodNote ? ` (${u.preferredMethodNote})` : ''}`
+      : u.preferredMethodNote || '-',
+  ];
+}
+
+function buildFeedbackSheetRow(
+  f: BackofficeFeedbackRecord,
+  rowNum: number | string
+): SheetCellValue[] {
+  return [
+    rowNum,
+    fmtTs(f.timestamp),
+    f.type === 'uat_feedback' ? 'ประเมินการใช้งาน UAT' : 'คำขอปรึกษา/ส่งต่อ',
+    f.userName,
+    f.userEmail,
+    f.roleOrChannel || '-',
+    f.scoreOrUrgency || '-',
+    f.issueType || '-',
+    f.commentOrNote || '-',
+    f.deviceInfo || '-',
+  ];
+}
+
+export function isValidAppsScriptWebhookUrl(url: string): boolean {
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.length > 300) return false;
+  return /^https:\/\/script\.google\.com\/macros\/s\/[a-zA-Z0-9_-]+\/exec(\?.*)?$/i.test(trimmed);
+}
+
+export async function pushWorkbookToAppsScript(
+  appsScriptUrl: string,
+  workbook: MasterAnalyticsWorkbook
+): Promise<{ mode: 'cors' | 'no-cors'; message: string }> {
+  const cleanUrl = appsScriptUrl.trim();
+  if (!isValidAppsScriptWebhookUrl(cleanUrl)) {
+    throw new Error(
+      'ลิงก์ Google Apps Script ไม่ถูกต้อง กรุณาวางลิงก์ที่ลงท้ายด้วย /exec (https://script.google.com/macros/s/.../exec)'
+    );
+  }
+  const payload = {
+    action: 'syncWorkbook',
+    generatedAt: workbook.generatedAt,
+    generatedAtText: fmtTs(workbook.generatedAt),
+    tabs: workbook.tabs.map((tab) => ({
+      key: tab.key,
+      title: tab.title,
+      values: formatValuesForTab(tab),
+    })),
+  };
+  const bodyText = JSON.stringify(payload);
+
+  try {
+    const res = await fetch(cleanUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: bodyText,
+      redirect: 'follow',
+    });
+    const text = await res.text();
+    let parsed: { ok?: boolean; error?: string; message?: string } = {};
+    try {
+      parsed = JSON.parse(text) as { ok?: boolean; error?: string; message?: string };
+    } catch {
+      // non-JSON response still means endpoint responded
+    }
+    if (!res.ok || parsed.ok === false) {
+      throw new Error(parsed.error || `Apps Script Error (HTTP ${res.status})`);
+    }
+    return {
+      mode: 'cors',
+      message: parsed.message || 'ส่งข้อมูลครบทั้ง 7 แท็บผ่าน Apps Script สำเร็จ',
+    };
+  } catch (err) {
+    // Some mobile browsers block reading Apps Script's 302 redirect response body under strict CORS;
+    // retry once with mode: 'no-cors' so Apps Script still executes the write cleanly.
+    const msg = err instanceof Error ? err.message : '';
+    if (msg.startsWith('Apps Script Error')) {
+      throw err;
+    }
+    await fetch(cleanUrl, {
+      method: 'POST',
+      mode: 'no-cors',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: bodyText,
+    });
+    return {
+      mode: 'no-cors',
+      message: 'ส่งคำสั่งอัปเดตทั้ง 7 แท็บไปยัง Google Apps Script เรียบร้อยแล้ว',
+    };
+  }
+}
+
+export async function setupAppsScriptHourlyTrigger(
+  appsScriptUrl: string
+): Promise<{ mode: 'cors' | 'no-cors'; message: string }> {
+  const cleanUrl = appsScriptUrl.trim();
+  if (!isValidAppsScriptWebhookUrl(cleanUrl)) {
+    throw new Error(
+      'ลิงก์ Google Apps Script ไม่ถูกต้อง กรุณาวางลิงก์ที่ลงท้ายด้วย /exec'
+    );
+  }
+  const bodyText = JSON.stringify({ action: 'setupHourlyTrigger' });
+  try {
+    const res = await fetch(cleanUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: bodyText,
+      redirect: 'follow',
+    });
+    const text = await res.text();
+    let parsed: { ok?: boolean; error?: string; message?: string } = {};
+    try {
+      parsed = JSON.parse(text) as { ok?: boolean; error?: string; message?: string };
+    } catch {
+      // ignore non-JSON body
+    }
+    if (!res.ok || parsed.ok === false) {
+      throw new Error(parsed.error || `Apps Script Error (HTTP ${res.status})`);
+    }
+    return {
+      mode: 'cors',
+      message:
+        parsed.message ||
+        'ตั้งเวลาอัปเดตสถิติภาพรวมทุกๆ 1 ชั่วโมงบน Google Sheets สำเร็จ (ทำงานอัตโนมัติแม้ปิดหน้าหลังบ้าน)',
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg.startsWith('Apps Script Error')) {
+      throw err;
+    }
+    await fetch(cleanUrl, {
+      method: 'POST',
+      mode: 'no-cors',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: bodyText,
+    });
+    return {
+      mode: 'no-cors',
+      message:
+        'ส่งคำสั่งเปิดการตั้งเวลาอัปเดตทุก 1 ชั่วโมงไปยัง Google Sheets แล้ว (หากเพิ่งวางโค้ดใหม่ แนะนำกดเมนู "🔄 Buddy Heal Jai > เปิดอัปเดตอัตโนมัติทุก 1 ชม." ใน Google Sheets ด้วย 1 ครั้ง)',
+    };
+  }
+}
+
+export function buildSingleUserAppsScriptPayload(
+  state: AppState,
+  deviceSummary: { deviceType: string; browserType: string; userAgentSummary: string }
+): Record<string, unknown> | null {
+  if (!state.student.loggedIn) return null;
+  const email = state.student.username.trim().toLowerCase();
+  if (!isValidLoggedInEmail(email)) return null;
+
+  const userName =
+    (!isDefaultPlaceholderName(state.student.name) ? state.student.name.trim() : '') ||
+    email.split('@')[0] ||
+    'ผู้ใช้งาน';
+  const linkedGmail = (state.student.linkedGmail || '').trim().toLowerCase();
+  const authProvider = state.student.authProvider || 'email';
+  const uid = `u_${email.replace(/[^a-z0-9_-]/g, '_')}`;
+
+  const { completedCount, skippedCount } = get21DayStats(state.challenge21);
+  const moodCount = state.moodHistory.length;
+  const latestMood = state.moodHistory[0];
+  const moodAvgScore =
+    moodCount > 0
+      ? Number(
+          (
+            state.moodHistory.reduce((acc, m) => acc + Number(m.score || 0), 0) / moodCount
+          ).toFixed(2)
+        )
+      : 0;
+  const preScore = state.stressPre ? Number(state.stressPre.score) : -1;
+  const postScore = state.stressPost ? Number(state.stressPost.score) : -1;
+  const stressDiff = preScore >= 0 && postScore >= 0 ? preScore - postScore : 0;
+  const latestStress = state.stressPost || state.stressPre;
+  const normalizedGames = Array.from(
+    new Set(
+      (state.mindQuest.completedGames || [])
+        .map((n) => Math.trunc(Number(n)))
+        .filter((n) => Number.isFinite(n) && n >= 1 && n <= 6)
+    )
+  );
+  const now = Date.now();
+
+  const userRecord: BackofficeUserRecord = {
+    uid,
+    email,
+    name: userName,
+    linkedGmail,
+    authProvider,
+    pdpaAccepted: Boolean(state.pdpaConsent?.accepted),
+    pdpaAcceptedAt: Number(state.pdpaConsent?.acceptedAt || 0),
+    pdpaVersion: String(state.pdpaConsent?.version || '1.0'),
+    deviceType: deviceSummary.deviceType,
+    browserType: deviceSummary.browserType,
+    userAgentSummary: deviceSummary.userAgentSummary,
+    points: Number(state.points || 0),
+    healingActivities: Number(state.healingActivities || 0),
+    journalCount: state.journalEntries.length,
+    favoriteAffirmationsCount: state.favoriteAffirmations.length,
+    userNeeds: (state.userNeeds || []).slice(0, 6),
+    lastStressTier: String(latestStress?.tier || ''),
+    dailyPreTestDateKey: String(state.dailyPreTestDateKey || ''),
+    latestMoodLabel: String(latestMood?.label || ''),
+    latestMoodScore: Number(latestMood?.score || 0),
+    latestMoodAt: Number(latestMood?.timestamp || 0),
+    moodCount,
+    moodAvgScore,
+    preStressScore: preScore,
+    preStressTier: String(state.stressPre?.tier || ''),
+    preStressSafety: Number(state.stressPre?.safety || 0),
+    preStressAt: Number(state.stressPre?.timestamp || 0),
+    preStressAnswers: Array.isArray(state.stressPre?.answers) ? state.stressPre.answers : [],
+    postStressScore: postScore,
+    postStressTier: String(state.stressPost?.tier || ''),
+    postStressSafety: Number(state.stressPost?.safety || 0),
+    postStressAt: Number(state.stressPost?.timestamp || 0),
+    postStressAnswers: Array.isArray(state.stressPost?.answers) ? state.stressPost.answers : [],
+    stressDiff,
+    a2PreTotal: Number(state.assessment2.pre?.total || 0),
+    a2PreMean: Number(state.assessment2.pre?.mean || 0),
+    a2PreAt: Number(state.assessment2.pre?.timestamp || 0),
+    a2PreAnswers: Array.isArray(state.assessment2.pre?.answers) ? state.assessment2.pre.answers : [],
+    a2PostTotal: Number(state.assessment2.post?.total || 0),
+    a2PostMean: Number(state.assessment2.post?.mean || 0),
+    a2PostAt: Number(state.assessment2.post?.timestamp || 0),
+    a2PostAnswers: Array.isArray(state.assessment2.post?.answers) ? state.assessment2.post.answers : [],
+    a3Total: Number(state.assessment3?.total || 0),
+    a3Mean: Number(state.assessment3?.mean || 0),
+    a3At: Number(state.assessment3?.timestamp || 0),
+    a3Answers: Array.isArray(state.assessment3?.answers) ? state.assessment3.answers : [],
+    researchTotal: Number(state.lastResearchAssessment?.total || 0),
+    researchDate: String(state.lastResearchAssessment?.date || ''),
+    researchAnswers: Array.isArray(state.lastResearchAssessment?.answers)
+      ? state.lastResearchAssessment.answers
+      : [],
+    mindQuestCompletedGames: normalizedGames,
+    mindQuestUnlockedStage: getUnlockedStage(normalizedGames),
+    mindQuestPuthoCycles: Number(state.mindQuest.puthoCycles || 0),
+    mindQuestScore: Number(state.mindQuest.score || 0),
+    mindQuestLastProudText: String(state.mindQuest.lastProudText || ''),
+    mindQuestLastSelfCare: String(state.mindQuest.lastSelfCare || ''),
+    challenge21CompletedCount: completedCount,
+    challenge21SkippedCount: skippedCount,
+    challenge21CycleStart: String(state.challenge21.cycleStartDateKey || ''),
+    challenge21CompletedDates: state.challenge21.completedDates || [],
+    weeklyQuestWeeks: normalizeWeeklyQuestWeeks(state.challenge21.weeklyQuestWeeks),
+    unlockedCert: Boolean(state.challenge21.unlockedCert),
+    certCompletedDate: String(state.challenge21.certCompletedDate || ''),
+    preferredMethod: String(state.preferredMethod || ''),
+    preferredMethodNote: String(state.preferredMethodNote || ''),
+    lastActiveAt: now,
+    createdAtMs: Number(state.pdpaConsent?.acceptedAt || now),
+    updatedAtMs: now,
+  };
+
+  const recentMoodRows = state.moodHistory.slice(0, 10).map((m, idx) =>
+    buildMoodsSheetRow(
+      {
+        id: `live_m_${idx}`,
+        uid,
+        userEmail: email,
+        userName,
+        authProvider,
+        moodKey: m.moodKey,
+        emoji: m.emoji,
+        label: m.label,
+        score: m.score,
+        tags: m.tags || [],
+        note: m.note || '',
+        timestamp: m.timestamp,
+      },
+      ''
+    ).map(sanitizeSheetCell)
+  );
+
+  const recentStressRows = state.stressHistory.slice(0, 10).map((s, idx) =>
+    buildStressLogsSheetRow(
+      {
+        id: `live_s_${idx}`,
+        uid,
+        userEmail: email,
+        userName,
+        authProvider,
+        phase: s.phase,
+        score: s.score,
+        safety: s.safety,
+        tier: s.tier || classifyStressTier(s.score, s.safety),
+        answers: s.answers || [],
+        needs: s.needs || [],
+        timestamp: s.timestamp,
+      },
+      ''
+    ).map(sanitizeSheetCell)
+  );
+
+  const recentFeedbackRows = [
+    ...state.testFeedbacks.slice(0, 5).map((fb, idx) =>
+      buildFeedbackSheetRow(
+        {
+          id: `live_fb_${idx}`,
+          uid,
+          userEmail: email,
+          userName,
+          type: 'uat_feedback',
+          roleOrChannel: fb.testerRole || 'ผู้ใช้งาน',
+          scoreOrUrgency: `${fb.usabilityScore}/5`,
+          issueType: fb.issueType || 'no_issue',
+          commentOrNote: fb.comment || '',
+          deviceInfo: fb.deviceInfo || deviceSummary.userAgentSummary,
+          timestamp: fb.timestamp,
+        },
+        ''
+      ).map(sanitizeSheetCell)
+    ),
+    ...state.referralRequests.slice(0, 5).map((rf, idx) =>
+      buildFeedbackSheetRow(
+        {
+          id: `live_ref_${idx}`,
+          uid,
+          userEmail: email,
+          userName,
+          type: 'referral',
+          roleOrChannel: rf.channel || '',
+          scoreOrUrgency: rf.urgency || '',
+          issueType: 'ขอปรึกษา/ส่งต่อ',
+          commentOrNote: rf.note || '',
+          deviceInfo: '',
+          timestamp: rf.timestamp,
+        },
+        ''
+      ).map(sanitizeSheetCell)
+    ),
+  ];
+
+  return {
+    action: 'upsertUserAccount',
+    email,
+    updatedAtText: fmtTs(now),
+    headers: {
+      users: USERS_SHEET_HEADERS,
+      assessments: ASSESSMENTS_SHEET_HEADERS,
+      quest21day: QUEST21_SHEET_HEADERS,
+      moods: MOODS_SHEET_HEADERS,
+      stressLogs: STRESS_LOGS_SHEET_HEADERS,
+      feedback: FEEDBACK_SHEET_HEADERS,
+    },
+    rows: {
+      users: buildUsersSheetRow(userRecord, '').map(sanitizeSheetCell),
+      assessments: buildAssessmentsSheetRow(userRecord, '').map(sanitizeSheetCell),
+      quest21day: buildQuest21SheetRow(userRecord, '').map(sanitizeSheetCell),
+      moods: recentMoodRows,
+      stressLogs: recentStressRows,
+      feedback: recentFeedbackRows,
+    },
+  };
+}
+
+export function generateAutoSyncAppsScriptCode(): string {
+  return `// ============================================================
+// Buddy Heal Jai (บัดดี้ฮีลใจ) - Google Sheets 24/7 Auto-Sync
+// วิธีติดตั้ง:
+// 1. เปิด Google Sheets ที่ต้องการ -> เมนู "ส่วนขยาย" (Extensions) > "Apps Script"
+// 2. ลบโค้ดเดิมทั้งหมด แล้ววางโค้ดนี้ลงไปและกดบันทึก (Ctrl+S)
+// 3. กด "ทำให้ใช้งานได้" (Deploy) > "การทำให้ใช้งานได้รายการใหม่" (New deployment)
+//    - ประเภท: เว็บแอป (Web app)
+//    - ดำเนินการในชื่อ: ฉัน (Me)
+//    - ผู้ที่มีสิทธิ์เข้าถึง: ทุกคน (Anyone)
+// 4. คัดลอก URL ที่ลงท้ายด้วย /exec มาวางในระบบหลังบ้านเว็บ Buddy Heal Jai
+// ============================================================
+
+function sanitizeCell_(val) {
+  if (typeof val === 'number') return isFinite(val) ? val : 0;
+  var s = val === null || val === undefined ? '' : String(val);
+  if (!s || s === '-') return s;
+  var first = s.charAt(0);
+  if (first === '=' || first === '+' || first === '@') return "'" + s;
+  if (first === '-' && !/^-?\\d+(\\.\\d+)?$/.test(s)) return "'" + s;
+  return s;
+}
+
+function getOrCreateSheet_(ss, title, headers) {
+  var sheet = ss.getSheetByName(title);
+  if (!sheet) {
+    sheet = ss.insertSheet(title);
+  }
+  if (sheet.getLastRow() === 0 && headers && headers.length > 0) {
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.setFrozenRows(1);
+    sheet.getRange(1, 1, 1, headers.length)
+      .setBackground('#0B4A6F')
+      .setFontColor('#FFFFFF')
+      .setFontWeight('bold');
+  }
+  return sheet;
+}
+
+function upsertByEmail_(sheet, headers, rowValues, emailColIndex1Based, email) {
+  var lastRow = sheet.getLastRow();
+  var targetRow = -1;
+  var lowerEmail = String(email || '').trim().toLowerCase();
+
+  if (lastRow >= 2) {
+    var existingEmails = sheet.getRange(2, emailColIndex1Based, lastRow - 1, 1).getValues();
+    for (var i = 0; i < existingEmails.length; i++) {
+      if (String(existingEmails[i][0] || '').trim().toLowerCase() === lowerEmail) {
+        targetRow = i + 2;
+        break;
+      }
+    }
+  }
+
+  var rowNumber = targetRow >= 2 ? targetRow - 1 : Math.max(1, lastRow);
+  var cleanRow = rowValues.map(function (v, idx) {
+    if (idx === 0) return rowNumber;
+    return sanitizeCell_(v);
+  });
+
+  if (targetRow >= 2) {
+    sheet.getRange(targetRow, 1, 1, cleanRow.length).setValues([cleanRow]);
+  } else {
+    sheet.getRange(lastRow + 1, 1, 1, cleanRow.length).setValues([cleanRow]);
+  }
+}
+
+function appendUniqueLogs_(sheet, logRows, emailColIdx1Based, timeColIdx1Based, typeColIdx1Based) {
+  if (!logRows || logRows.length === 0) return;
+  var existingKeys = {};
+  var lastRow = sheet.getLastRow();
+  if (lastRow >= 2) {
+    var existing = sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).getValues();
+    for (var i = 0; i < existing.length; i++) {
+      var r = existing[i];
+      var key = String(r[emailColIdx1Based - 1] || '').toLowerCase() + '::' +
+        String(r[timeColIdx1Based - 1] || '') + '::' +
+        (typeColIdx1Based ? String(r[typeColIdx1Based - 1] || '') : '');
+      existingKeys[key] = true;
+    }
+  }
+
+  var toAppend = [];
+  var nextNo = Math.max(1, lastRow);
+  for (var j = 0; j < logRows.length; j++) {
+    var row = logRows[j];
+    var rowKey = String(row[emailColIdx1Based - 1] || '').toLowerCase() + '::' +
+      String(row[timeColIdx1Based - 1] || '') + '::' +
+      (typeColIdx1Based ? String(row[typeColIdx1Based - 1] || '') : '');
+    if (!existingKeys[rowKey]) {
+      existingKeys[rowKey] = true;
+      var formatted = row.map(function (v, idx) {
+        return idx === 0 ? nextNo : sanitizeCell_(v);
+      });
+      nextNo += 1;
+      toAppend.push(formatted);
+    }
+  }
+
+  if (toAppend.length > 0) {
+    sheet.getRange(lastRow + 1, 1, toAppend.length, toAppend[0].length).setValues(toAppend);
+  }
+}
+
+function toNumOrNull_(val) {
+  if (typeof val === 'number') return isFinite(val) ? val : null;
+  var s = String(val === null || val === undefined ? '' : val).trim();
+  if (!s || s === '-') return null;
+  var n = Number(s);
+  return isFinite(n) ? n : null;
+}
+
+function avgArr_(arr) {
+  if (!arr || arr.length === 0) return null;
+  var sum = 0;
+  for (var i = 0; i < arr.length; i++) sum += arr[i];
+  return Number((sum / arr.length).toFixed(2));
+}
+
+function fmtThaiNow_() {
+  return Utilities.formatDate(new Date(), 'Asia/Bangkok', 'dd/MM/yyyy HH:mm น.');
+}
+
+function recalculateFullOverview_(ss, updatedAtText, syncModeLabel) {
+  var usersSheet = ss.getSheetByName('รายชื่อบัญชี_Users');
+  if (!usersSheet || usersSheet.getLastRow() < 2) return;
+
+  var assessSheet = ss.getSheetByName('ผลประเมินครบชุด_Assessments');
+  var moodsSheet = ss.getSheetByName('เช็กอินอารมณ์_Moods');
+  var stressSheet = ss.getSheetByName('ประวัติความเครียด_StressLogs');
+  var fbSheet = ss.getSheetByName('ประเมินUATและส่งต่อ_Feedback');
+
+  var uRows = usersSheet.getRange(2, 1, usersSheet.getLastRow() - 1, Math.max(24, usersSheet.getLastColumn())).getValues();
+  var aRows = assessSheet && assessSheet.getLastRow() >= 2
+    ? assessSheet.getRange(2, 1, assessSheet.getLastRow() - 1, Math.max(27, assessSheet.getLastColumn())).getValues()
+    : [];
+  var mRows = moodsSheet && moodsSheet.getLastRow() >= 2
+    ? moodsSheet.getRange(2, 1, moodsSheet.getLastRow() - 1, Math.max(8, moodsSheet.getLastColumn())).getValues()
+    : [];
+  var sRows = stressSheet && stressSheet.getLastRow() >= 2
+    ? stressSheet.getRange(2, 1, stressSheet.getLastRow() - 1, 1).getValues()
+    : [];
+  var fRows = fbSheet && fbSheet.getLastRow() >= 2
+    ? fbSheet.getRange(2, 1, fbSheet.getLastRow() - 1, Math.max(3, fbSheet.getLastColumn())).getValues()
+    : [];
+
+  var totalUsers = uRows.length;
+  var gmailUsers = 0;
+  var gmailLinkedUsers = 0;
+  var bcnUsers = 0;
+  var otherEmailUsers = 0;
+  var pdpaAcceptedCount = 0;
+  var highRiskCount = 0;
+  var totalHealingActivities = 0;
+  var mindQuestFullCompleteCount = 0;
+  var certUnlockedCount = 0;
+
+  var heartPointsArr = [];
+  var preScores = [];
+  var postScores = [];
+  var pairedReductions = [];
+  var deviceCounts = {};
+  var browserCounts = {};
+
+  for (var i = 0; i < uRows.length; i++) {
+    var r = uRows[i];
+    var email = String(r[2] || '').trim().toLowerCase();
+    var linked = String(r[3] || '').trim().toLowerCase();
+    var provider = String(r[4] || '');
+    if (email.indexOf('@bcn.ac.th') !== -1) {
+      bcnUsers += 1;
+      if (linked.indexOf('@gmail.com') !== -1 || linked.indexOf('@googlemail.com') !== -1) gmailLinkedUsers += 1;
+    } else if (email.indexOf('@gmail.com') !== -1 || email.indexOf('@googlemail.com') !== -1 || provider.indexOf('Gmail') !== -1) {
+      gmailUsers += 1;
+    } else if (email) {
+      otherEmailUsers += 1;
+      if (linked.indexOf('@gmail.com') !== -1) gmailLinkedUsers += 1;
+    }
+
+    if (String(r[5] || '') === 'ยินยอมแล้ว') pdpaAcceptedCount += 1;
+
+    var dev = String(r[7] || '').trim();
+    if (!dev || dev === '-') dev = 'ไม่ระบุอุปกรณ์';
+    deviceCounts[dev] = (deviceCounts[dev] || 0) + 1;
+
+    var br = String(r[8] || '').trim();
+    if (!br || br === '-') br = 'ไม่ระบุเบราว์เซอร์';
+    browserCounts[br] = (browserCounts[br] || 0) + 1;
+
+    var pts = toNumOrNull_(r[9]);
+    if (pts !== null) heartPointsArr.push(Math.max(0, pts));
+
+    var heal = toNumOrNull_(r[10]);
+    if (heal !== null) totalHealingActivities += Math.max(0, heal);
+
+    if (String(r[17] || '').indexOf('ระดับสูง') !== -1) highRiskCount += 1;
+
+    var preVal = toNumOrNull_(r[18]);
+    var postVal = toNumOrNull_(r[19]);
+    if (preVal !== null && preVal >= 0) preScores.push(preVal);
+    if (postVal !== null && postVal >= 0) postScores.push(postVal);
+    if (preVal !== null && postVal !== null && preVal >= 0 && postVal >= 0) {
+      pairedReductions.push(preVal - postVal);
+    }
+
+    if (String(r[21] || '').indexOf('6/6') === 0) mindQuestFullCompleteCount += 1;
+    if (String(r[23] || '').indexOf('ปลดล็อกแล้ว') === 0) certUnlockedCount += 1;
+  }
+
+  var a2PreTotals = [];
+  var a2PostTotals = [];
+  var a3Totals = [];
+  var researchTotals = [];
+  for (var a = 0; a < aRows.length; a++) {
+    var ar = aRows[a];
+    var a2Pre = toNumOrNull_(ar[16]);
+    var a2Post = toNumOrNull_(ar[19]);
+    var a3 = toNumOrNull_(ar[23]);
+    var res5 = toNumOrNull_(ar[26]);
+    if (a2Pre !== null && a2Pre > 0) a2PreTotals.push(a2Pre);
+    if (a2Post !== null && a2Post > 0) a2PostTotals.push(a2Post);
+    if (a3 !== null && a3 > 0) a3Totals.push(a3);
+    if (res5 !== null && res5 > 0) researchTotals.push(res5);
+  }
+
+  var moodScores = [];
+  for (var m = 0; m < mRows.length; m++) {
+    var ms = toNumOrNull_(mRows[m][7]);
+    if (ms !== null && ms >= 1 && ms <= 5) moodScores.push(ms);
+  }
+
+  var totalUat = 0;
+  var totalRef = 0;
+  for (var f = 0; f < fRows.length; f++) {
+    var fType = String(fRows[f][2] || '');
+    if (fType.indexOf('ส่งต่อ') !== -1) totalRef += 1;
+    else totalUat += 1;
+  }
+
+  var avgPreStress = avgArr_(preScores);
+  var avgPostStress = avgArr_(postScores);
+  var avgStressReduction = avgArr_(pairedReductions);
+  var avgA2Pre = avgArr_(a2PreTotals);
+  var avgA2Post = avgArr_(a2PostTotals);
+  var avgA3 = avgArr_(a3Totals);
+  var avgResearch = avgArr_(researchTotals);
+  var avgMood = avgArr_(moodScores);
+  var avgHeart = avgArr_(heartPointsArr);
+  var pdpaPct = totalUsers > 0 ? Number(((pdpaAcceptedCount / totalUsers) * 100).toFixed(1)) : 0;
+
+  var overview = ss.getSheetByName('ภาพรวม_Overview') || ss.insertSheet('ภาพรวม_Overview');
+
+  // Preserve existing 14-day daily trend block at bottom if already populated by full sync
+  var preservedDailyRows = [];
+  if (overview.getLastRow() >= 2) {
+    var oldVals = overview.getRange(1, 1, overview.getLastRow(), 4).getValues();
+    var dailyStartIdx = -1;
+    for (var oi = 0; oi < oldVals.length; oi++) {
+      if (String(oldVals[oi][0] || '').indexOf('สถิติรายวัน') !== -1) {
+        dailyStartIdx = oi;
+        break;
+      }
+    }
+    if (dailyStartIdx >= 0) {
+      preservedDailyRows = oldVals.slice(dailyStartIdx);
+    }
+  }
+
+  var outRows = [
+    ['หัวข้อสรุปภาพรวม (เฉพาะบัญชีที่ล็อกอิน)', 'จำนวน / ค่าเฉลี่ย', 'รายละเอียดเพิ่มเติม', 'หมายเหตุ'],
+    ['วัน-เวลาที่อัปเดตอัตโนมัติล่าสุด', String(updatedAtText || fmtThaiNow_()), String(syncModeLabel || 'อัปเดตอัตโนมัติผ่าน Google Apps Script'), 'Auto-Sync 24/7'],
+    ['จำนวนบัญชีผู้ใช้งานที่ล็อกอินทั้งหมด', totalUsers + ' บัญชี', 'Gmail โดยตรง: ' + gmailUsers + ' | @bcn.ac.th: ' + bcnUsers + ' (ผูก Gmail ' + gmailLinkedUsers + ') | อีเมลอื่น: ' + otherEmailUsers, 'นับเฉพาะผู้ที่สมัคร/ล็อกอินด้วยอีเมล'],
+    ['บัญชีที่ยินยอม PDPA & จริยธรรมการวิจัย', pdpaAcceptedCount + ' / ' + totalUsers, 'คิดเป็น ' + pdpaPct + '%', 'ยืนยันก่อนเข้าใช้งาน'],
+    ['คะแนนความเครียด Pre-test (T-PSS-10) เฉลี่ย', avgPreStress !== null ? avgPreStress : '-', 'จำนวนผู้ทำ Pre-test: ' + preScores.length + ' บัญชี', 'คะแนนเต็ม 40'],
+    ['คะแนนความเครียด Post-test (T-PSS-10) เฉลี่ย', avgPostStress !== null ? avgPostStress : '-', 'จำนวนผู้ทำ Post-test: ' + postScores.length + ' บัญชี', 'คะแนนเต็ม 40'],
+    ['ผลต่างความเครียด (Pre - Post) เฉลี่ย', avgStressReduction !== null ? (avgStressReduction > 0 ? 'ลดลง ' : '') + avgStressReduction : '-', 'คู่ที่มีทั้ง Pre & Post: ' + pairedReductions.length + ' บัญชี', 'ค่าบวก = ความเครียดลดลง'],
+    ['จำนวนบัญชีที่มีความเครียดระดับสูง', highRiskCount + ' บัญชี', 'รวมผู้ที่อยู่ระดับสูงล่าสุด', 'กลุ่มเฝ้าระวัง / ส่งต่อดูแล'],
+    ['แบบประเมินที่ 2 ก่อน → หลัง เฉลี่ย (/60)', (avgA2Pre !== null ? avgA2Pre : '-') + ' → ' + (avgA2Post !== null ? avgA2Post : '-'), 'ทำก่อน ' + a2PreTotals.length + ' บัญชี | ทำหลัง ' + a2PostTotals.length + ' บัญชี', 'ความรู้และทักษะการจัดการความเครียด'],
+    ['แบบประเมินที่ 3 ประสบการณ์ใช้งาน เฉลี่ย (/40)', avgA3 !== null ? avgA3 : '-', 'จำนวนผู้ทำ: ' + a3Totals.length + ' บัญชี', 'แบบประเมินประสบการณ์ใช้งาน'],
+    ['แบบประเมินวิจัย 5 ข้อ เฉลี่ย (/25)', avgResearch !== null ? avgResearch : '-', 'จำนวนผู้ทำ: ' + researchTotals.length + ' บัญชี', 'แบบสอบถามงานวิจัย'],
+    ['บันทึกเช็กอินอารมณ์ทั้งหมด (Mood Logs)', mRows.length + ' ครั้ง', 'ระดับความสดใสเฉลี่ย: ' + (avgMood !== null ? avgMood : '-') + ' / 5.00', 'เฉพาะบัญชีที่ล็อกอิน'],
+    ['ประวัติทดสอบความเครียดรายครั้ง (Stress Logs)', sRows.length + ' ครั้ง', 'Pre-test & Post-test สะสมรายครั้ง', 'เรียงตามเวลาล่าสุด'],
+    ['พลังใจเฉลี่ย & กิจกรรมฮีลใจรวม', avgHeart !== null ? avgHeart + ' คะแนน' : '-', 'รวมกิจกรรมฮีลใจ ' + totalHealingActivities + ' ครั้ง', 'Heart Points / Healing'],
+    ['ความคืบหน้า Mind Quest & 21-Day Challenge', 'ครบ 6 เกม: ' + mindQuestFullCompleteCount + ' บัญชี', 'ปลดล็อกใบรับรอง 21 วัน: ' + certUnlockedCount + ' บัญชี', 'ภารกิจดูแลใจ'],
+    ['รายงานประเมิน UAT & คำขอปรึกษา/ส่งต่อ', fRows.length + ' รายการ', 'UAT ' + totalUat + ' รายการ | ขอปรึกษา/ส่งต่อ ' + totalRef + ' รายการ', 'ข้อมูลจากบัญชีที่ล็อกอิน'],
+    ['', '', '', ''],
+    ['สัดส่วนอุปกรณ์ของบัญชีที่ล็อกอิน', 'จำนวนบัญชี', 'สัดส่วน (%)', 'หมายเหตุ'],
+  ];
+
+  var devKeys = Object.keys(deviceCounts).sort(function (x, y) { return deviceCounts[y] - deviceCounts[x]; });
+  for (var dk = 0; dk < devKeys.length; dk++) {
+    var dName = devKeys[dk];
+    var dCount = deviceCounts[dName];
+    outRows.push([dName, dCount + ' บัญชี', totalUsers ? ((dCount / totalUsers) * 100).toFixed(1) + '%' : '-', 'อุปกรณ์ที่ล็อกอินล่าสุด']);
+  }
+
+  outRows.push(['', '', '', '']);
+  outRows.push(['สัดส่วนเบราว์เซอร์ของบัญชีที่ล็อกอิน', 'จำนวนบัญชี', 'สัดส่วน (%)', 'หมายเหตุ']);
+  var brKeys = Object.keys(browserCounts).sort(function (x, y) { return browserCounts[y] - browserCounts[x]; });
+  for (var bk = 0; bk < brKeys.length; bk++) {
+    var bName = brKeys[bk];
+    var bCount = browserCounts[bName];
+    outRows.push([bName, bCount + ' บัญชี', totalUsers ? ((bCount / totalUsers) * 100).toFixed(1) + '%' : '-', 'เบราว์เซอร์หลัก']);
+  }
+
+  if (preservedDailyRows.length > 0) {
+    outRows.push(['', '', '', '']);
+    for (var pd = 0; pd < preservedDailyRows.length; pd++) {
+      outRows.push(preservedDailyRows[pd]);
+    }
+  }
+
+  overview.clearContents();
+  overview.getRange(1, 1, outRows.length, 4).setValues(outRows);
+  overview.setFrozenRows(1);
+  overview.getRange(1, 1, 1, 4)
+    .setBackground('#0B4A6F')
+    .setFontColor('#FFFFFF')
+    .setFontWeight('bold');
+}
+
+function hourlyOverviewSync() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  recalculateFullOverview_(ss, fmtThaiNow_(), 'ตั้งเวลาอัปเดตอัตโนมัติทุกๆ 1 ชั่วโมง (Hourly Trigger)');
+}
+
+function installHourlyAutoSyncTrigger() {
+  var triggers = ScriptApp.getProjectTriggers();
+  for (var i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === 'hourlyOverviewSync') {
+      ScriptApp.deleteTrigger(triggers[i]);
+    }
+  }
+  ScriptApp.newTrigger('hourlyOverviewSync')
+    .timeBased()
+    .everyHours(1)
+    .create();
+  hourlyOverviewSync();
+  return 'เปิดใช้งานการอัปเดตสถิติภาพรวมทุกๆ 1 ชั่วโมงบนเซิร์ฟเวอร์ Google เรียบร้อยแล้ว';
+}
+
+function removeHourlyAutoSyncTrigger() {
+  var triggers = ScriptApp.getProjectTriggers();
+  var removed = 0;
+  for (var i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === 'hourlyOverviewSync') {
+      ScriptApp.deleteTrigger(triggers[i]);
+      removed += 1;
+    }
+  }
+  return removed;
+}
+
+function menuEnableHourly_() {
+  var msg = installHourlyAutoSyncTrigger();
+  SpreadsheetApp.getUi().alert(msg);
+}
+
+function menuDisableHourly_() {
+  removeHourlyAutoSyncTrigger();
+  SpreadsheetApp.getUi().alert('ปิดการตั้งเวลาอัปเดตทุก 1 ชั่วโมงเรียบร้อยแล้ว');
+}
+
+function menuRefreshNow_() {
+  hourlyOverviewSync();
+  SpreadsheetApp.getUi().alert('คำนวณและอัปเดตสถิติภาพรวมล่าสุดเรียบร้อยแล้ว');
+}
+
+function onOpen() {
+  try {
+    SpreadsheetApp.getUi()
+      .createMenu('🔄 Buddy Heal Jai')
+      .addItem('⏰ เปิดอัปเดตอัตโนมัติทุก 1 ชม.', 'menuEnableHourly_')
+      .addItem('🔄 คำนวณภาพรวมสถิติใหม่ทันที', 'menuRefreshNow_')
+      .addSeparator()
+      .addItem('⏸️ ปิดอัปเดตทุก 1 ชม.', 'menuDisableHourly_')
+      .addToUi();
+  } catch (e) {
+    // ignore when not opened in interactive UI
+  }
+}
+
+function doGet() {
+  return ContentService
+    .createTextOutput(JSON.stringify({ ok: true, service: 'Buddy Heal Jai Auto-Sync Webhook' }))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function doPost(e) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    var raw = e && e.postData && e.postData.contents ? e.postData.contents : '{}';
+    var payload = JSON.parse(raw);
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+
+    if (payload.action === 'setupHourlyTrigger') {
+      var msg = installHourlyAutoSyncTrigger();
+      return ContentService
+        .createTextOutput(JSON.stringify({ ok: true, message: msg }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (payload.action === 'syncWorkbook' && payload.tabs && payload.tabs.length) {
+      for (var i = 0; i < payload.tabs.length; i++) {
+        var tab = payload.tabs[i];
+        var sheet = ss.getSheetByName(tab.title) || ss.insertSheet(tab.title);
+        sheet.clearContents();
+        if (tab.values && tab.values.length > 0) {
+          var numCols = tab.values[0].length;
+          var safeValues = tab.values.map(function (row) {
+            return row.map(sanitizeCell_);
+          });
+          sheet.getRange(1, 1, safeValues.length, numCols).setValues(safeValues);
+          sheet.setFrozenRows(1);
+          sheet.getRange(1, 1, 1, numCols)
+            .setBackground('#0B4A6F')
+            .setFontColor('#FFFFFF')
+            .setFontWeight('bold');
+        }
+      }
+      return ContentService
+        .createTextOutput(JSON.stringify({ ok: true, message: 'อัปเดตทั้ง 7 แท็บเรียบร้อยแล้ว' }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (payload.action === 'upsertUserAccount' && payload.email && payload.rows) {
+      var headers = payload.headers || {};
+      var rows = payload.rows || {};
+
+      if (rows.users) {
+        var sUsers = getOrCreateSheet_(ss, 'รายชื่อบัญชี_Users', headers.users);
+        upsertByEmail_(sUsers, headers.users, rows.users, 3, payload.email);
+      }
+      if (rows.assessments) {
+        var sAssess = getOrCreateSheet_(ss, 'ผลประเมินครบชุด_Assessments', headers.assessments);
+        upsertByEmail_(sAssess, headers.assessments, rows.assessments, 3, payload.email);
+      }
+      if (rows.quest21day) {
+        var sQuest = getOrCreateSheet_(ss, 'เควสและ21วัน_Quest21Day', headers.quest21day);
+        upsertByEmail_(sQuest, headers.quest21day, rows.quest21day, 3, payload.email);
+      }
+      if (rows.moods && rows.moods.length) {
+        var sMoods = getOrCreateSheet_(ss, 'เช็กอินอารมณ์_Moods', headers.moods);
+        appendUniqueLogs_(sMoods, rows.moods, 4, 2, 7);
+      }
+      if (rows.stressLogs && rows.stressLogs.length) {
+        var sStress = getOrCreateSheet_(ss, 'ประวัติความเครียด_StressLogs', headers.stressLogs);
+        appendUniqueLogs_(sStress, rows.stressLogs, 4, 2, 6);
+      }
+      if (rows.feedback && rows.feedback.length) {
+        var sFb = getOrCreateSheet_(ss, 'ประเมินUATและส่งต่อ_Feedback', headers.feedback);
+        appendUniqueLogs_(sFb, rows.feedback, 5, 2, 3);
+      }
+      recalculateFullOverview_(ss, payload.updatedAtText, 'อัปเดตอัตโนมัติแบบเรียลไทม์เมื่อผู้ใช้บันทึกข้อมูล');
+      return ContentService
+        .createTextOutput(JSON.stringify({ ok: true, message: 'อัปเดตรายบัญชีเรียบร้อยแล้ว' }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    return ContentService
+      .createTextOutput(JSON.stringify({ ok: false, error: 'Unsupported action' }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService
+      .createTextOutput(JSON.stringify({ ok: false, error: String(err) }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } finally {
+    lock.releaseLock();
+  }
+}
+`;
 }

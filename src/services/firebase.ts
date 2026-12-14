@@ -75,6 +75,10 @@ import {
   normalizeWeeklyQuestWeeks,
 } from '../utils/helpers';
 import { classifyStressTier, STRESS_TIER_META } from '../utils/stressSegmentation';
+import {
+  buildSingleUserAppsScriptPayload,
+  isValidAppsScriptWebhookUrl,
+} from './googleSheets';
 
 function createResilientFirestore(targetApp: FirebaseApp, dbId?: string): Firestore {
   try {
@@ -92,10 +96,24 @@ function getOrCreateFirebaseApp(name?: string): FirebaseApp {
   return name ? initializeApp(firebaseConfig, name) : initializeApp(firebaseConfig);
 }
 
-function createResilientAuth(targetApp: FirebaseApp): Auth {
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timerId: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timerId = setTimeout(() => {
+      reject(new Error(`TIMEOUT:${label}`));
+    }, ms);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timerId !== null) clearTimeout(timerId);
+  });
+}
+
+function createResilientAuth(targetApp: FirebaseApp, preferLocalStorageFirst = false): Auth {
   try {
     return initializeAuth(targetApp, {
-      persistence: [indexedDBLocalPersistence, browserLocalPersistence, inMemoryPersistence],
+      persistence: preferLocalStorageFirst
+        ? [browserLocalPersistence, indexedDBLocalPersistence, inMemoryPersistence]
+        : [indexedDBLocalPersistence, browserLocalPersistence, inMemoryPersistence],
       popupRedirectResolver: browserPopupRedirectResolver,
     });
   } catch {
@@ -122,11 +140,30 @@ let _adminServices: {
 function getAdminServices() {
   if (!_adminServices) {
     const adminApp = getOrCreateFirebaseApp('bhj-admin-backoffice');
-    const adminAuth = createResilientAuth(adminApp);
+    // Prefer synchronous localStorage persistence first so waking up from browser/mobile sleep
+    // never deadlocks on IndexedDB locks.
+    const adminAuth = createResilientAuth(adminApp, true);
     const adminDb = createResilientFirestore(adminApp, configuredDbId);
     _adminServices = { adminApp, adminDb, adminAuth };
   }
   return _adminServices;
+}
+
+export function getAdminCurrentUser(): User | null {
+  const { adminAuth } = getAdminServices();
+  return adminAuth.currentUser;
+}
+
+export async function refreshAdminSessionToken(timeoutMs = 4500): Promise<boolean> {
+  const { adminAuth } = getAdminServices();
+  const user = adminAuth.currentUser;
+  if (!user) return false;
+  try {
+    await withTimeout(user.getIdToken(true), timeoutMs, 'admin-token-refresh');
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // Lazy-initialized Third Firebase App: strictly for legacy linked Gmail Sync (only instantiated if used)
@@ -384,11 +421,12 @@ export async function consumeAdminRedirectResult(): Promise<{
   const pendingKind = readAdminRedirectKind();
   const wasPending = pendingKind !== null;
   const { adminAuth } = getAdminServices();
-  await adminAuth.authStateReady().catch(() => {});
+  await withTimeout(adminAuth.authStateReady(), 3000, 'admin-auth-ready').catch(() => {});
 
-  // Inside an iframe without a pending redirect, skip getRedirectResult to avoid benign
-  // auth/operation-not-supported-in-this-environment errors on mount.
-  if (!wasPending && isRunningInsideIframe()) {
+  // CRITICAL: Only invoke getRedirectResult when we actually initiated a redirect login.
+  // Calling getRedirectResult unconditionally injects Firebase's hidden cross-origin auth iframe
+  // which hangs indefinitely on Safari ITP, third-party cookie blocking, or waking idle tabs.
+  if (!wasPending) {
     return {
       user: adminAuth.currentUser,
       hasSheetsAccess: Boolean(getWorkspaceSheetsAccessToken()),
@@ -398,7 +436,11 @@ export async function consumeAdminRedirectResult(): Promise<{
   }
 
   try {
-    const cred = await getRedirectResult(adminAuth, browserPopupRedirectResolver);
+    const cred = await withTimeout(
+      getRedirectResult(adminAuth, browserPopupRedirectResolver),
+      7000,
+      'admin-redirect-result'
+    );
     clearAdminRedirectPending();
     if (cred?.user) {
       const oauthCred = GoogleAuthProvider.credentialFromResult(cred);
@@ -421,13 +463,12 @@ export async function consumeAdminRedirectResult(): Promise<{
     };
   } catch (err) {
     clearAdminRedirectPending();
-    // Ignore benign redirect probe failures when no redirect flow was actually initiated
-    if (!wasPending) {
+    if (err instanceof Error && err.message.startsWith('TIMEOUT:')) {
       return {
         user: adminAuth.currentUser,
         hasSheetsAccess: Boolean(getWorkspaceSheetsAccessToken()),
-        wasPending: false,
-        redirectBlockedOrEmpty: false,
+        wasPending,
+        redirectBlockedOrEmpty: !adminAuth.currentUser,
       };
     }
     throw err;
@@ -1451,24 +1492,25 @@ export async function checkIsAuthorizedAdminDetailed(
   }
   try {
     const { adminAuth, adminDb } = getAdminServices();
-    await adminAuth.authStateReady().catch(() => {});
+    await withTimeout(adminAuth.authStateReady(), 3000, 'admin-auth-ready').catch(() => {});
     if (options?.forceTokenRefresh !== false) {
-      // Force-refresh ID token so Firestore adminDb evaluates rules with the active Gmail JWT
-      await user.getIdToken(true).catch(() => {});
+      // Force-refresh ID token with a strict timeout so stale/waking tabs never hang indefinitely
+      await withTimeout(user.getIdToken(true), 4500, 'admin-id-token').catch(() => {});
     }
     const docRef = doc(adminDb, 'adminEmails', docId);
     let snap;
     try {
-      snap = await getDocFromServer(docRef);
+      snap = await withTimeout(getDocFromServer(docRef), 6000, 'admin-allowlist-server');
     } catch (serverErr) {
       const code = String((serverErr as { code?: string })?.code || '').toLowerCase();
       const msg = String((serverErr as { message?: string })?.message || '').toLowerCase();
-      const isOffline =
+      const isRecoverable =
         code.includes('unavailable') ||
+        msg.includes('timeout:') ||
         msg.includes('offline') ||
         msg.includes('failed to get document because the client is offline');
-      if (isOffline) {
-        snap = await getDoc(docRef);
+      if (isRecoverable) {
+        snap = await withTimeout(getDoc(docRef), 3500, 'admin-allowlist-fallback');
       } else {
         throw serverErr;
       }
@@ -1542,6 +1584,25 @@ export async function loadPublicAnalyticsConfig(): Promise<PublicAnalyticsConfig
   }
 }
 
+let cachedAppsScriptUrl: string | null = null;
+let cachedAppsScriptFetchedAt = 0;
+
+export function invalidatePublicAppsScriptUrlCache(): void {
+  cachedAppsScriptUrl = null;
+  cachedAppsScriptFetchedAt = 0;
+}
+
+export async function loadPublicAppsScriptUrlCached(): Promise<string> {
+  if (cachedAppsScriptUrl !== null && Date.now() - cachedAppsScriptFetchedAt < 3 * 60 * 1000) {
+    return cachedAppsScriptUrl;
+  }
+  const cfg = await loadPublicAnalyticsConfig();
+  const url = cfg?.appsScriptUrl?.trim() || '';
+  cachedAppsScriptUrl = isValidAppsScriptWebhookUrl(url) ? url : '';
+  cachedAppsScriptFetchedAt = Date.now();
+  return cachedAppsScriptUrl;
+}
+
 export async function savePublicAnalyticsConfig(input: {
   appsScriptUrl?: string;
   spreadsheetId: string;
@@ -1554,17 +1615,25 @@ export async function savePublicAnalyticsConfig(input: {
   }
   const cleanId = clampStr(input.spreadsheetId.trim(), 120);
   const cleanUrl = clampStr(input.spreadsheetUrl.trim(), 300);
-  if (!cleanUrl && !input.appsScriptUrl) {
-    throw new Error('กรุณาระบุลิงก์ Google Sheets ค่ะ');
+  const cleanScriptUrl = clampStr((input.appsScriptUrl || '').trim(), 300);
+  if (cleanScriptUrl && !isValidAppsScriptWebhookUrl(cleanScriptUrl)) {
+    throw new Error(
+      'ลิงก์ Apps Script ไม่ถูกต้อง กรุณาใช้ลิงก์ Web App ที่ขึ้นต้นด้วย https://script.google.com/macros/s/ และลงท้ายด้วย /exec ค่ะ'
+    );
+  }
+  if (!cleanUrl && !cleanScriptUrl) {
+    throw new Error('กรุณาระบุลิงก์ Google Sheets หรือลิงก์ Apps Script ค่ะ');
   }
   await setDoc(doc(adminDb, 'analyticsConfig', 'public'), {
-    appsScriptUrl: clampStr(input.appsScriptUrl || '', 300),
+    appsScriptUrl: cleanScriptUrl,
     spreadsheetId: cleanId,
     spreadsheetUrl: cleanUrl,
     spreadsheetTitle: clampStr(input.spreadsheetTitle || 'Buddy Heal Jai - Backoffice Analytics', 160),
     updatedByEmail: clampStr(adminAuth.currentUser.email.toLowerCase(), 120),
     updatedAt: serverTimestamp(),
   });
+  cachedAppsScriptUrl = cleanScriptUrl;
+  cachedAppsScriptFetchedAt = Date.now();
 }
 
 export interface AdminEmailRecord {
@@ -2000,6 +2069,49 @@ export async function syncAppAccountAnalyticsToCloud(state: AppState): Promise<v
       console.warn('syncAppAccountAnalyticsToCloud skipped:', err);
     }
   }
+
+  // Trigger debounced non-blocking auto-push to Google Sheets via Apps Script webhook if configured
+  scheduleAppsScriptUserAutoPush(state, deviceSummary);
+}
+
+let appsScriptPushTimer: ReturnType<typeof setTimeout> | null = null;
+let latestPendingWebhookState: {
+  state: AppState;
+  deviceSummary: { deviceType: string; browserType: string; userAgentSummary: string };
+} | null = null;
+
+function scheduleAppsScriptUserAutoPush(
+  state: AppState,
+  deviceSummary: { deviceType: string; browserType: string; userAgentSummary: string }
+): void {
+  if (typeof window === 'undefined' || !state.student.loggedIn) return;
+  latestPendingWebhookState = { state, deviceSummary };
+  if (appsScriptPushTimer !== null) {
+    clearTimeout(appsScriptPushTimer);
+  }
+  appsScriptPushTimer = setTimeout(() => {
+    appsScriptPushTimer = null;
+    const pending = latestPendingWebhookState;
+    latestPendingWebhookState = null;
+    if (!pending) return;
+    void (async () => {
+      try {
+        const scriptUrl = await loadPublicAppsScriptUrlCached();
+        if (!scriptUrl) return;
+        const payload = buildSingleUserAppsScriptPayload(pending.state, pending.deviceSummary);
+        if (!payload) return;
+        await fetch(scriptUrl, {
+          method: 'POST',
+          mode: 'no-cors',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify(payload),
+          keepalive: true,
+        });
+      } catch {
+        // Silent best-effort auto-push; Firebase remains authoritative source of truth
+      }
+    })();
+  }, 3500);
 }
 
 async function sha256Hex(raw: string): Promise<string> {
@@ -2973,6 +3085,10 @@ export async function fetchAllFirebaseBackofficeData(): Promise<FirebaseBackoffi
   if (!adminAuth.currentUser) {
     throw new Error('กรุณาเข้าสู่ระบบผู้ดูแลก่อนดึงข้อมูลจาก Firebase ค่ะ');
   }
+  // Automatically renew expired JWTs after long idle without hanging indefinitely
+  await withTimeout(adminAuth.currentUser.getIdToken(false), 4000, 'admin-fetch-token').catch(
+    () => {}
+  );
   const authorized = await checkIsAuthorizedAdmin(adminAuth.currentUser, {
     forceTokenRefresh: false,
   });

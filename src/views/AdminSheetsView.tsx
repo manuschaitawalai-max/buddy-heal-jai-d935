@@ -5,6 +5,9 @@ import {
   ArrowLeft,
   Brain,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
   Copy,
   Download,
   ExternalLink,
@@ -22,6 +25,7 @@ import {
   Trash2,
   UserPlus,
   Users,
+  Zap,
 } from 'lucide-react';
 import {
   addAdminEmailToCloud,
@@ -30,6 +34,7 @@ import {
   clearWorkspaceSheetsAccessToken,
   consumeAdminRedirectResult,
   fetchAllFirebaseBackofficeData,
+  getAdminCurrentUser,
   getWorkspaceSheetsAccessToken,
   isAdminSignInInProgress,
   isEmbeddedInAppBrowser,
@@ -39,6 +44,7 @@ import {
   listAdminEmailsFromCloud,
   loadPublicAnalyticsConfig,
   PRIMARY_ADMIN_EMAILS,
+  refreshAdminSessionToken,
   removeAdminEmailFromCloud,
   savePublicAnalyticsConfig,
   signInAdminWithGoogle,
@@ -53,7 +59,11 @@ import {
   createMasterAnalyticsSpreadsheet,
   downloadWorkbookTabAsCsv,
   formatTabAsTsv,
+  generateAutoSyncAppsScriptCode,
+  isValidAppsScriptWebhookUrl,
   parseSpreadsheetIdFromInput,
+  pushWorkbookToAppsScript,
+  setupAppsScriptHourlyTrigger,
   updateExistingAnalyticsSpreadsheet,
   type MasterAnalyticsWorkbook,
 } from '../services/googleSheets';
@@ -69,14 +79,47 @@ type ConfirmAction =
   | { type: 'update'; spreadsheetId: string; spreadsheetTitle: string }
   | null;
 
+type AutoSyncIntervalMin = 1 | 3 | 5 | 15 | 60;
+
+const AUTO_SYNC_STORAGE_KEY = 'bhj_admin_auto_sync_v1';
+
+function readAutoSyncSettings(): { enabled: boolean; intervalMin: AutoSyncIntervalMin } {
+  try {
+    const raw = window.localStorage.getItem(AUTO_SYNC_STORAGE_KEY);
+    if (!raw) return { enabled: false, intervalMin: 5 };
+    const parsed = JSON.parse(raw) as { enabled?: unknown; intervalMin?: unknown };
+    const rawMin = Number(parsed.intervalMin);
+    const intervalMin: AutoSyncIntervalMin =
+      rawMin === 1 || rawMin === 3 || rawMin === 5 || rawMin === 15 || rawMin === 60
+        ? rawMin
+        : 5;
+    return { enabled: Boolean(parsed.enabled), intervalMin };
+  } catch {
+    return { enabled: false, intervalMin: 5 };
+  }
+}
+
+function saveAutoSyncSettings(enabled: boolean, intervalMin: AutoSyncIntervalMin): void {
+  try {
+    window.localStorage.setItem(
+      AUTO_SYNC_STORAGE_KEY,
+      JSON.stringify({ enabled, intervalMin })
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) {
   const [authUser, setAuthUser] = useState<FirebaseUser | null>(null);
   const [authChecking, setAuthChecking] = useState(true);
+  const [authCheckSlow, setAuthCheckSlow] = useState(false);
   const [isAuthorized, setIsAuthorized] = useState(false);
   const [authCheckResult, setAuthCheckResult] = useState<AdminAuthCheckResult | null>(null);
   const [recheckingAuth, setRecheckingAuth] = useState(false);
   const [hasSheetsToken, setHasSheetsToken] = useState(false);
   const authCheckSeqRef = useRef(0);
+  const lastHiddenAtRef = useRef<number>(0);
 
   const [loadingData, setLoadingData] = useState(false);
   const [syncingSheets, setSyncingSheets] = useState(false);
@@ -92,6 +135,23 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
     'Buddy Heal Jai - สถิติบัญชีผู้ใช้งานทั้งหมด (Live Firebase)'
   );
   const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
+
+  const initialAutoSync = useMemo(() => readAutoSyncSettings(), []);
+  const [autoSyncEnabled, setAutoSyncEnabled] = useState<boolean>(initialAutoSync.enabled);
+  const [autoSyncIntervalMin, setAutoSyncIntervalMin] = useState<AutoSyncIntervalMin>(
+    initialAutoSync.intervalMin
+  );
+  const [autoSyncRunning, setAutoSyncRunning] = useState(false);
+  const [lastAutoSyncedAt, setLastAutoSyncedAt] = useState<number | null>(null);
+  const [nextAutoSyncAt, setNextAutoSyncAt] = useState<number | null>(null);
+  const autoSyncInFlightRef = useRef(false);
+
+  const [appsScriptInput, setAppsScriptInput] = useState('');
+  const [savingScriptConfig, setSavingScriptConfig] = useState(false);
+  const [syncingViaScript, setSyncingViaScript] = useState(false);
+  const [settingHourlyTrigger, setSettingHourlyTrigger] = useState(false);
+  const [showScriptGuide, setShowScriptGuide] = useState(false);
+  const appsScriptCode = useMemo(() => generateAutoSyncAppsScriptCode(), []);
 
   const [adminList, setAdminList] = useState<AdminEmailRecord[]>([]);
   const [newAdminEmail, setNewAdminEmail] = useState('');
@@ -128,19 +188,33 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
   const refreshAllData = useCallback(async () => {
     setLoadingData(true);
     setErrorBanner(null);
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
     try {
-      const [snapshot, cfg, adminsResult] = await Promise.all([
+      const fetchTask = Promise.all([
         fetchAllFirebaseBackofficeData(),
         loadPublicAnalyticsConfig(),
         listAdminEmailsFromCloud()
           .then((list) => ({ ok: true as const, list }))
           .catch((err) => ({ ok: false as const, err })),
       ]);
+      const guardTask = new Promise<never>((_resolve, reject) => {
+        timeoutId = setTimeout(() => {
+          reject(
+            new Error(
+              'การเชื่อมต่อ Firebase ใช้เวลานานเกินไป (อาจเกิดจากพักหน้าจอนานหรือเน็ตสะดุด) กรุณากดปุ่ม "รีเฟรชข้อมูล Firebase" อีกครั้งค่ะ'
+            )
+          );
+        }, 20000);
+      });
+      const [snapshot, cfg, adminsResult] = await Promise.race([fetchTask, guardTask]);
       const built = buildMasterAnalyticsFromFirebase(snapshot);
       setWorkbook(built);
       setConfig(cfg);
       if (cfg?.spreadsheetUrl) {
         setSheetInput(cfg.spreadsheetUrl);
+      }
+      if (cfg) {
+        setAppsScriptInput(cfg.appsScriptUrl || '');
       }
       if (adminsResult.ok) {
         setAdminList(adminsResult.list);
@@ -155,6 +229,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
       const msg = formatAuthOrSheetsError(err, 'ไม่สามารถดึงข้อมูลจาก Firebase ได้');
       if (msg) setErrorBanner(msg);
     } finally {
+      if (timeoutId !== null) clearTimeout(timeoutId);
       setLoadingData(false);
     }
   }, []);
@@ -241,6 +316,101 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
       unsub();
     };
   }, [onToast, refreshAllData]);
+
+  // Hard watchdog: guarantee the auth spinner can NEVER spin indefinitely after sleep or stale network
+  useEffect(() => {
+    if (!authChecking) {
+      setAuthCheckSlow(false);
+      return;
+    }
+    const slowTimer = window.setTimeout(() => {
+      setAuthCheckSlow(true);
+    }, 3500);
+    const hardStopTimer = window.setTimeout(() => {
+      authCheckSeqRef.current += 1;
+      const current = getAdminCurrentUser();
+      setAuthUser(current);
+      setAuthChecking(false);
+      setAuthCheckSlow(false);
+      if (current) {
+        const lower = (current.email || '').trim().toLowerCase();
+        if ((PRIMARY_ADMIN_EMAILS as readonly string[]).includes(lower) && current.emailVerified) {
+          setIsAuthorized(true);
+          setAuthCheckResult({ authorized: true, checkedEmail: lower });
+          void refreshAllData();
+        } else {
+          setIsAuthorized(false);
+          setAuthCheckResult({
+            authorized: false,
+            reason: 'error',
+            checkedEmail: lower,
+            errorDetail: 'หมดเวลาการเชื่อมต่อชั่วคราว กรุณากด "ตรวจสอบสิทธิ์อีกครั้ง"',
+          });
+        }
+      } else {
+        setIsAuthorized(false);
+        setAuthCheckResult(null);
+      }
+    }, 8000);
+
+    return () => {
+      window.clearTimeout(slowTimer);
+      window.clearTimeout(hardStopTimer);
+    };
+  }, [authChecking, refreshAllData]);
+
+  // Auto-recover session token & live data when returning to an idle backoffice tab or reconnecting online
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof window === 'undefined') return;
+
+    const recoverAfterIdle = async () => {
+      const current = getAdminCurrentUser();
+      if (!current) {
+        if (authChecking) {
+          setAuthChecking(false);
+          setIsAuthorized(false);
+        }
+        return;
+      }
+      await refreshAdminSessionToken(4500);
+      if (isAuthorized) {
+        void refreshAllData();
+      } else if (authChecking) {
+        const reqSeq = ++authCheckSeqRef.current;
+        const result = await checkIsAuthorizedAdminDetailed(current, { forceTokenRefresh: false });
+        if (authCheckSeqRef.current !== reqSeq) return;
+        setAuthUser(current);
+        setAuthCheckResult(result);
+        setIsAuthorized(result.authorized);
+        setAuthChecking(false);
+        if (result.authorized) {
+          void refreshAllData();
+        }
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        lastHiddenAtRef.current = Date.now();
+        return;
+      }
+      const hiddenDuration = lastHiddenAtRef.current > 0 ? Date.now() - lastHiddenAtRef.current : 0;
+      if (hiddenDuration >= 2 * 60 * 1000 || authChecking) {
+        void recoverAfterIdle();
+      }
+    };
+
+    const handleOnline = () => {
+      void recoverAfterIdle();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('online', handleOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [authChecking, isAuthorized, refreshAllData]);
 
   function formatAuthOrSheetsError(err: unknown, defaultMsg: string): string {
     const raw = err instanceof Error ? err.message : String(err || '');
@@ -477,6 +647,265 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
     }
   };
 
+  const linkedSpreadsheetId =
+    parseSpreadsheetIdFromInput(sheetInput) || config?.spreadsheetId || '';
+  const configuredAppsScriptUrl = (config?.appsScriptUrl || '').trim();
+  const hasAppsScriptConfigured = isValidAppsScriptWebhookUrl(configuredAppsScriptUrl);
+  const canAutoSyncWithOAuth = hasSheetsToken && Boolean(linkedSpreadsheetId);
+  const canRunAutoSync = canAutoSyncWithOAuth || hasAppsScriptConfigured;
+
+  const runSyncNowSilently = useCallback(async () => {
+    if (
+      autoSyncInFlightRef.current ||
+      syncingSheets ||
+      syncingViaScript ||
+      loadingData ||
+      !isAuthorized
+    ) {
+      return;
+    }
+    const token = getWorkspaceSheetsAccessToken();
+    const canUseOAuthNow = Boolean(token) && Boolean(linkedSpreadsheetId);
+    const scriptUrl = (config?.appsScriptUrl || '').trim();
+    const canUseScriptNow = isValidAppsScriptWebhookUrl(scriptUrl);
+
+    if (!canUseOAuthNow && !canUseScriptNow) return;
+
+    autoSyncInFlightRef.current = true;
+    setAutoSyncRunning(true);
+    try {
+      const freshSnapshot = await fetchAllFirebaseBackofficeData();
+      const freshWorkbook = buildMasterAnalyticsFromFirebase(freshSnapshot);
+      setWorkbook(freshWorkbook);
+
+      if (canUseOAuthNow && token) {
+        try {
+          await updateExistingAnalyticsSpreadsheet(token, linkedSpreadsheetId, freshWorkbook);
+          setLastAutoSyncedAt(Date.now());
+          return;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : '';
+          if (msg.startsWith('TOKEN_EXPIRED_OR_DENIED:')) {
+            clearWorkspaceSheetsAccessToken();
+            setHasSheetsToken(false);
+            if (canUseScriptNow) {
+              await pushWorkbookToAppsScript(scriptUrl, freshWorkbook);
+              setLastAutoSyncedAt(Date.now());
+              return;
+            }
+            setAutoSyncEnabled(false);
+            saveAutoSyncSettings(false, autoSyncIntervalMin);
+            setNextAutoSyncAt(null);
+            onToast(
+              '⚠️',
+              'สิทธิ์ Google Sheets ชั่วคราวหมดอายุ จึงหยุด Auto-Sync ชั่วคราว (กดเชื่อมต่อใหม่หรือใช้ Apps Script 24 ชม.)'
+            );
+            return;
+          }
+          throw err;
+        }
+      }
+
+      if (canUseScriptNow) {
+        await pushWorkbookToAppsScript(scriptUrl, freshWorkbook);
+        setLastAutoSyncedAt(Date.now());
+      }
+    } catch (err) {
+      console.warn('Auto-sync skipped due to error:', err);
+    } finally {
+      autoSyncInFlightRef.current = false;
+      setAutoSyncRunning(false);
+    }
+  }, [
+    autoSyncIntervalMin,
+    config?.appsScriptUrl,
+    isAuthorized,
+    linkedSpreadsheetId,
+    loadingData,
+    onToast,
+    syncingSheets,
+    syncingViaScript,
+  ]);
+
+  useEffect(() => {
+    if (!isAuthorized || !autoSyncEnabled || !canRunAutoSync) {
+      setNextAutoSyncAt(null);
+      return;
+    }
+
+    const intervalMs = autoSyncIntervalMin * 60 * 1000;
+    setNextAutoSyncAt(Date.now() + intervalMs);
+
+    const timerId = window.setInterval(() => {
+      setNextAutoSyncAt(Date.now() + intervalMs);
+      void runSyncNowSilently();
+    }, intervalMs);
+
+    return () => {
+      window.clearInterval(timerId);
+    };
+  }, [autoSyncEnabled, autoSyncIntervalMin, canRunAutoSync, isAuthorized, runSyncNowSilently]);
+
+  const handleToggleAutoSync = () => {
+    const nextEnabled = !autoSyncEnabled;
+    if (nextEnabled && !canRunAutoSync) {
+      setErrorBanner(
+        'กรุณาเชื่อมต่อสิทธิ์ Google Sheets พร้อมผูกลิงก์ไฟล์ หรือบันทึกลิงก์ Google Apps Script ด้านล่างก่อนเปิดใช้งานอัปเดตอัตโนมัติค่ะ'
+      );
+      return;
+    }
+    setErrorBanner(null);
+    setAutoSyncEnabled(nextEnabled);
+    saveAutoSyncSettings(nextEnabled, autoSyncIntervalMin);
+    if (nextEnabled) {
+      onToast(
+        '⚡',
+        `เปิดอัปเดตสถิติอัตโนมัติทุก ${autoSyncIntervalMin} นาทีเรียบร้อยแล้ว กำลังซิงค์รอบแรก...`
+      );
+      void runSyncNowSilently();
+    } else {
+      setNextAutoSyncAt(null);
+      onToast('⏸️', 'ปิดการอัปเดตอัตโนมัติระหว่างเปิดหน้าหลังบ้านแล้ว');
+    }
+  };
+
+  const handleChangeAutoSyncInterval = (nextMin: AutoSyncIntervalMin) => {
+    setAutoSyncIntervalMin(nextMin);
+    saveAutoSyncSettings(autoSyncEnabled, nextMin);
+    if (autoSyncEnabled && canRunAutoSync) {
+      setNextAutoSyncAt(Date.now() + nextMin * 60 * 1000);
+      onToast('⏱️', `ปรับรอบอัปเดตอัตโนมัติเป็นทุก ${nextMin} นาทีแล้ว`);
+    }
+  };
+
+  const handleSaveAppsScriptUrl = async () => {
+    const trimmed = appsScriptInput.trim();
+    if (trimmed && !isValidAppsScriptWebhookUrl(trimmed)) {
+      setErrorBanner(
+        'ลิงก์ Google Apps Script ไม่ถูกต้อง กรุณาวางลิงก์ Web App ที่ขึ้นต้นด้วย https://script.google.com/macros/s/ และลงท้ายด้วย /exec ค่ะ'
+      );
+      return;
+    }
+    const fallbackUrl =
+      config?.spreadsheetUrl ||
+      (linkedSpreadsheetId ? `https://docs.google.com/spreadsheets/d/${linkedSpreadsheetId}/edit` : '');
+    if (!trimmed && !fallbackUrl) {
+      setErrorBanner('กรุณามีลิงก์ Google Sheets หรือลิงก์ Apps Script อย่างน้อย 1 รายการค่ะ');
+      return;
+    }
+
+    setSavingScriptConfig(true);
+    setErrorBanner(null);
+    try {
+      await savePublicAnalyticsConfig({
+        appsScriptUrl: trimmed,
+        spreadsheetId: linkedSpreadsheetId || config?.spreadsheetId || '',
+        spreadsheetUrl: fallbackUrl,
+        spreadsheetTitle: config?.spreadsheetTitle || 'Buddy Heal Jai - Backoffice Analytics',
+      });
+      const updatedCfg = await loadPublicAnalyticsConfig();
+      setConfig(updatedCfg);
+      setAppsScriptInput(updatedCfg?.appsScriptUrl || '');
+      onToast(
+        trimmed ? '✅' : '🗑️',
+        trimmed
+          ? 'บันทึกลิงก์ Apps Script แล้ว ระบบจะอัปเดต Google Sheets ให้อัตโนมัติ 24 ชม. เมื่อผู้ใช้งานบันทึกข้อมูล'
+          : 'ล้างการเชื่อมต่อ Apps Script เรียบร้อยแล้ว'
+      );
+    } catch (err) {
+      const formatted = formatAuthOrSheetsError(err, 'ไม่สามารถบันทึกลิงก์ Apps Script ได้');
+      if (formatted) setErrorBanner(formatted);
+    } finally {
+      setSavingScriptConfig(false);
+    }
+  };
+
+  const handleSyncViaAppsScriptNow = async () => {
+    const candidateUrl = appsScriptInput.trim() || configuredAppsScriptUrl;
+    if (!isValidAppsScriptWebhookUrl(candidateUrl)) {
+      setErrorBanner(
+        'กรุณาวางลิงก์ Web App จาก Google Apps Script ที่ลงท้ายด้วย /exec ก่อนกดอัปเดตค่ะ'
+      );
+      return;
+    }
+    setSyncingViaScript(true);
+    setErrorBanner(null);
+    try {
+      const freshSnapshot = await fetchAllFirebaseBackofficeData();
+      const freshWorkbook = buildMasterAnalyticsFromFirebase(freshSnapshot);
+      setWorkbook(freshWorkbook);
+
+      if (candidateUrl !== configuredAppsScriptUrl) {
+        const fallbackUrl =
+          config?.spreadsheetUrl ||
+          (linkedSpreadsheetId
+            ? `https://docs.google.com/spreadsheets/d/${linkedSpreadsheetId}/edit`
+            : '');
+        await savePublicAnalyticsConfig({
+          appsScriptUrl: candidateUrl,
+          spreadsheetId: linkedSpreadsheetId || config?.spreadsheetId || '',
+          spreadsheetUrl: fallbackUrl,
+          spreadsheetTitle: config?.spreadsheetTitle || 'Buddy Heal Jai - Backoffice Analytics',
+        });
+        const refreshedCfg = await loadPublicAnalyticsConfig();
+        setConfig(refreshedCfg);
+        setAppsScriptInput(refreshedCfg?.appsScriptUrl || candidateUrl);
+      }
+
+      const res = await pushWorkbookToAppsScript(candidateUrl, freshWorkbook);
+      setLastAutoSyncedAt(Date.now());
+      onToast('⚡', res.message);
+    } catch (err) {
+      const formatted = formatAuthOrSheetsError(
+        err,
+        'ไม่สามารถส่งข้อมูลผ่าน Google Apps Script ได้'
+      );
+      if (formatted) setErrorBanner(formatted);
+    } finally {
+      setSyncingViaScript(false);
+    }
+  };
+
+  const handleEnableHourlyTriggerInSheet = async () => {
+    const candidateUrl = appsScriptInput.trim() || configuredAppsScriptUrl;
+    if (!isValidAppsScriptWebhookUrl(candidateUrl)) {
+      setErrorBanner(
+        'กรุณาวางลิงก์ Web App จาก Google Apps Script ที่ลงท้ายด้วย /exec ก่อนเปิดตั้งเวลาทุก 1 ชั่วโมงค่ะ'
+      );
+      return;
+    }
+    setSettingHourlyTrigger(true);
+    setErrorBanner(null);
+    try {
+      if (candidateUrl !== configuredAppsScriptUrl) {
+        const fallbackUrl =
+          config?.spreadsheetUrl ||
+          (linkedSpreadsheetId
+            ? `https://docs.google.com/spreadsheets/d/${linkedSpreadsheetId}/edit`
+            : '');
+        await savePublicAnalyticsConfig({
+          appsScriptUrl: candidateUrl,
+          spreadsheetId: linkedSpreadsheetId || config?.spreadsheetId || '',
+          spreadsheetUrl: fallbackUrl,
+          spreadsheetTitle: config?.spreadsheetTitle || 'Buddy Heal Jai - Backoffice Analytics',
+        });
+        const refreshedCfg = await loadPublicAnalyticsConfig();
+        setConfig(refreshedCfg);
+        setAppsScriptInput(refreshedCfg?.appsScriptUrl || candidateUrl);
+      }
+      const res = await setupAppsScriptHourlyTrigger(candidateUrl);
+      onToast('⏰', res.message);
+    } catch (err) {
+      const formatted = formatAuthOrSheetsError(
+        err,
+        'ไม่สามารถตั้งเวลาอัปเดตทุก 1 ชั่วโมงใน Google Sheets ได้ (กรุณากดเมนู 🔄 Buddy Heal Jai > เปิดอัปเดตอัตโนมัติทุก 1 ชม. ในชีทโดยตรง)'
+      );
+      if (formatted) setErrorBanner(formatted);
+    } finally {
+      setSettingHourlyTrigger(false);
+    }
+  };
+
   const refreshAdminListOnly = async () => {
     setAdminBusy(true);
     setAdminFeedback(null);
@@ -602,9 +1031,6 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
     );
   }, [activeTab, searchQuery]);
 
-  const linkedSpreadsheetId =
-    parseSpreadsheetIdFromInput(sheetInput) || config?.spreadsheetId || '';
-
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-hidden bg-slate-50 text-slate-900">
       {/* Top Bar */}
@@ -663,17 +1089,64 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
 
       <main className="max-w-7xl mx-auto px-3 sm:px-6 py-5 sm:py-6 space-y-5 sm:space-y-6">
         {errorBanner && (
-          <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 flex items-start gap-2.5">
-            <ShieldAlert className="w-4 h-4 mt-0.5 shrink-0 text-rose-600" />
-            <div className="flex-1 text-xs sm:text-sm leading-relaxed break-words">{errorBanner}</div>
+          <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 flex flex-wrap items-start justify-between gap-2.5">
+            <div className="flex items-start gap-2.5 flex-1 min-w-[200px]">
+              <ShieldAlert className="w-4 h-4 mt-0.5 shrink-0 text-rose-600" />
+              <div className="flex-1 text-xs sm:text-sm leading-relaxed break-words">{errorBanner}</div>
+            </div>
+            {authUser && isAuthorized && (
+              <button
+                type="button"
+                disabled={loadingData}
+                onClick={() => void refreshAllData()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-rose-200 hover:bg-rose-100 text-rose-800 text-xs font-semibold whitespace-nowrap transition cursor-pointer shrink-0"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin' : ''}`} />
+                <span>ลองเชื่อมต่อใหม่</span>
+              </button>
+            )}
           </div>
         )}
 
         {/* Loading Auth State */}
         {authChecking ? (
-          <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-3">
+          <div className="bg-white border border-slate-200 rounded-xl p-8 sm:p-10 text-center space-y-4">
             <RefreshCw className="w-6 h-6 text-slate-400 animate-spin mx-auto" />
             <p className="text-sm text-slate-600">กำลังตรวจสอบสิทธิ์แอดมิน...</p>
+            {authCheckSlow && (
+              <div className="pt-2 space-y-2.5">
+                <p className="text-xs text-slate-500">
+                  การเชื่อมต่อใช้เวลานานกว่าปกติ สามารถกดดำเนินการต่อด้านล่างได้ทันที
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      authCheckSeqRef.current += 1;
+                      setAuthChecking(false);
+                      setAuthCheckSlow(false);
+                      void handleGoogleAdminSignIn(false);
+                    }}
+                    className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition cursor-pointer"
+                  >
+                    <span>เข้าสู่ระบบด้วย Google ใหม่</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      authCheckSeqRef.current += 1;
+                      const current = getAdminCurrentUser();
+                      setAuthUser(current);
+                      setAuthChecking(false);
+                      setAuthCheckSlow(false);
+                    }}
+                    className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-medium transition cursor-pointer"
+                  >
+                    <span>ไปหน้าเข้าสู่ระบบ</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         ) : !authUser ? (
           /* Unauthenticated Admin Login Card */
@@ -1123,6 +1596,221 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                   </div>
                 </div>
               )}
+
+              {/* Automatic Sync Panel: In-App Timer + 24/7 Apps Script Webhook */}
+              <div className="bg-slate-900/75 border border-slate-700 rounded-xl p-4 sm:p-5 space-y-4">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3.5 border-b border-slate-700/80">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Zap className="w-4 h-4 text-amber-400 shrink-0" />
+                      <h3 className="text-sm font-bold text-white">
+                        อัปเดตสถิติ Google Sheets อัตโนมัติ (ขณะเปิดหน้านี้ &amp; ตลอด 24 ชม.)
+                      </h3>
+                      {autoSyncEnabled && canRunAutoSync && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[11px] font-semibold">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                          {autoSyncRunning ? 'กำลังอัปเดต...' : `ทำงานทุก ${autoSyncIntervalMin} นาที`}
+                        </span>
+                      )}
+                      {hasAppsScriptConfigured && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-500/20 border border-sky-400/40 text-sky-300 text-[11px] font-semibold">
+                          <CheckCircle2 className="w-3 h-3" />
+                          พร้อมอัปเดต 24 ชม. (Apps Script)
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      เลือกให้ระบบหลังบ้านซิงค์สถิติเข้าชีทอัตโนมัติตามรอบเวลา หรือเชื่อมต่อ Google Apps Script เพื่อให้ชีทอัปเดตเองทันทีที่ผู้ใช้งานบันทึกข้อมูล แม้จะปิดหน้าหลังบ้านไว้
+                    </p>
+                  </div>
+
+                  {/* Mode 1: In-App Auto-Sync Controls */}
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 border border-slate-600 text-xs text-slate-200">
+                      <Clock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                      <span>รอบ:</span>
+                      <select
+                        value={autoSyncIntervalMin}
+                        onChange={(e) =>
+                          handleChangeAutoSyncInterval(Number(e.target.value) as AutoSyncIntervalMin)
+                        }
+                        aria-label="เลือกรอบเวลาอัปเดตอัตโนมัติ"
+                        className="bg-slate-900 text-white border border-slate-600 rounded px-1.5 py-0.5 text-xs focus:outline-none focus:ring-1 focus:ring-amber-400"
+                      >
+                        <option value={1}>ทุก 1 นาที</option>
+                        <option value={3}>ทุก 3 นาที</option>
+                        <option value={5}>ทุก 5 นาที</option>
+                        <option value={15}>ทุก 15 นาที</option>
+                        <option value={60}>ทุก 60 นาที (1 ชม.)</option>
+                      </select>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleToggleAutoSync}
+                      className={`inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                        autoSyncEnabled && canRunAutoSync
+                          ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm'
+                          : 'bg-slate-700 hover:bg-slate-600 text-slate-100 border border-slate-600'
+                      }`}
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${autoSyncRunning ? 'animate-spin' : ''}`} />
+                      <span>
+                        {autoSyncEnabled && canRunAutoSync
+                          ? 'เปิด Auto-Sync อยู่ (คลิกเพื่อปิด)'
+                          : 'เปิด Auto-Sync หน้านี้'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Status line for In-App Auto-Sync */}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    {!canRunAutoSync ? (
+                      <span className="text-amber-300">
+                        * เพื่อเริ่มใช้ Auto-Sync: กรุณากด &ldquo;เชื่อมต่อสิทธิ์ Google Sheets&rdquo; + ผูกชีท หรือวางลิงก์ Apps Script ด้านล่างก่อนค่ะ
+                      </span>
+                    ) : (
+                      <span>
+                        ช่องทางอัตโนมัติที่พร้อมใช้งาน:{' '}
+                        <strong className="text-white">
+                          {canAutoSyncWithOAuth && hasAppsScriptConfigured
+                            ? 'Google Sheets API + Apps Script (สำรองอัตโนมัติ)'
+                            : canAutoSyncWithOAuth
+                              ? 'Google Sheets API (ระหว่างเปิดหน้านี้)'
+                              : 'Google Apps Script (ไม่ต้องต่อ Token)'}
+                        </strong>
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3 text-slate-400">
+                    {lastAutoSyncedAt && (
+                      <span>อัปเดตอัตโนมัติล่าสุด: {formatThaiDateTime(lastAutoSyncedAt)}</span>
+                    )}
+                    {autoSyncEnabled && nextAutoSyncAt && canRunAutoSync && (
+                      <span>รอบถัดไป: {formatThaiDateTime(nextAutoSyncAt)}</span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Mode 2: 24/7 Apps Script Webhook + 1-Hour Trigger (No Backoffice Tab Needed) */}
+                <div className="rounded-xl bg-slate-800/80 border border-slate-700/90 p-3.5 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <p className="text-xs font-bold text-sky-300 flex items-center gap-1.5">
+                        <Globe className="w-3.5 h-3.5 shrink-0" />
+                        <span>อัปเดตอัตโนมัติทุกๆ 1 ชม. &amp; เรียลไทม์ 24 ชม. โดยไม่ต้องเปิดหน้าหลังบ้าน</span>
+                      </p>
+                      <p className="text-[11px] text-slate-300 leading-relaxed">
+                        ติดตั้งโค้ด Apps Script ครั้งเดียว: (1) ชีทจะรับข้อมูลทันทีที่ผู้ใช้บันทึกบนเว็บ และ (2) Google Sheets จะตั้งเวลาคำนวณและอัปเดตหน้า <strong className="text-white">ภาพรวม_Overview</strong> ใหม่ให้อัตโนมัติ <strong className="text-emerald-300">ทุกๆ 1 ชั่วโมง</strong> แม้ปิดคอมพิวเตอร์และไม่เปิดหน้าหลังบ้านเลย
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowScriptGuide((prev) => !prev)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-600 bg-slate-900/80 hover:bg-slate-700 text-sky-200 text-[11px] font-semibold whitespace-nowrap transition cursor-pointer shrink-0 self-start sm:self-center"
+                    >
+                      <span>{showScriptGuide ? 'ซ่อนวิธีติดตั้ง & โค้ด' : 'วิธีติดตั้ง & คัดลอกโค้ด (ทำครั้งเดียว)'}</span>
+                      {showScriptGuide ? (
+                        <ChevronUp className="w-3.5 h-3.5" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  </div>
+
+                  <div className="flex flex-col lg:flex-row gap-2">
+                    <input
+                      type="url"
+                      value={appsScriptInput}
+                      onChange={(e) => setAppsScriptInput(e.target.value)}
+                      placeholder="https://script.google.com/macros/s/.../exec"
+                      className="flex-1 min-w-0 rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-xs text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-400 font-mono"
+                    />
+                    <div className="flex flex-wrap gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={savingScriptConfig || syncingViaScript || settingHourlyTrigger}
+                        onClick={() => void handleSaveAppsScriptUrl()}
+                        className="min-h-[38px] px-3.5 py-2 rounded-lg border border-slate-600 bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold whitespace-nowrap transition disabled:opacity-50 cursor-pointer"
+                      >
+                        {savingScriptConfig ? 'กำลังบันทึก...' : 'บันทึกลิงก์'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={
+                          syncingViaScript ||
+                          syncingSheets ||
+                          settingHourlyTrigger ||
+                          !isValidAppsScriptWebhookUrl(appsScriptInput.trim() || configuredAppsScriptUrl)
+                        }
+                        onClick={() => void handleSyncViaAppsScriptNow()}
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold whitespace-nowrap transition disabled:opacity-50 cursor-pointer"
+                      >
+                        <Zap className={`w-3.5 h-3.5 ${syncingViaScript ? 'animate-pulse' : ''}`} />
+                        <span>{syncingViaScript ? 'กำลังส่ง 7 แท็บ...' : 'อัปเดตผ่าน Apps Script ทันที'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={
+                          settingHourlyTrigger ||
+                          syncingViaScript ||
+                          !isValidAppsScriptWebhookUrl(appsScriptInput.trim() || configuredAppsScriptUrl)
+                        }
+                        onClick={() => void handleEnableHourlyTriggerInSheet()}
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold whitespace-nowrap transition disabled:opacity-50 cursor-pointer"
+                        title="สั่งให้ Google Sheets ตั้งเวลาอัปเดตภาพรวมอัตโนมัติทุกๆ 1 ชั่วโมงบนเซิร์ฟเวอร์ Google"
+                      >
+                        <Clock className={`w-3.5 h-3.5 ${settingHourlyTrigger ? 'animate-spin' : ''}`} />
+                        <span>
+                          {settingHourlyTrigger
+                            ? 'กำลังตั้งเวลา...'
+                            : 'เปิดอัปเดตทุก 1 ชม. ในชีท'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {showScriptGuide && (
+                    <div className="rounded-lg bg-slate-950/90 border border-slate-700 p-3.5 space-y-3 text-xs text-slate-200">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="font-bold text-emerald-300">
+                          ขั้นตอนติดตั้งใน Google Sheets (ใช้เวลา 1 นาที ทำครั้งเดียว):
+                        </p>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await copyToClipboardSafe(appsScriptCode);
+                            onToast('📋', 'คัดลอกโค้ด Apps Script เรียบร้อยแล้ว นำไปวางใน Google Sheets ได้เลย');
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition cursor-pointer"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>คัดลอกโค้ด Apps Script (Code.gs)</span>
+                        </button>
+                      </div>
+                      <ol className="list-decimal list-inside space-y-1 text-[11px] text-slate-300 leading-relaxed pl-1">
+                        <li>
+                          เปิดไฟล์ Google Sheets ที่ต้องการ แล้วไปที่เมนู <strong className="text-white">ส่วนขยาย (Extensions) &gt; Apps Script</strong>
+                        </li>
+                        <li>
+                          ลบโค้ดเดิมทั้งหมด แล้ววางโค้ดที่คัดลอกด้านล่างลงไป จากนั้นกดบันทึก (<strong className="text-white">Ctrl+S</strong>)
+                        </li>
+                        <li>
+                          กด <strong className="text-white">ทำให้ใช้งานได้ (Deploy) &gt; การทำให้ใช้งานได้รายการใหม่</strong> เลือกประเภท <strong className="text-white">เว็บแอป (Web app)</strong> &bull; ดำเนินการในชื่อ <strong className="text-white">ฉัน (Me)</strong> &bull; ผู้ที่มีสิทธิ์เข้าถึง <strong className="text-white">ทุกคน (Anyone)</strong> (หากอัปเดตโค้ดใหม่ให้เลือก <em>จัดการการทำให้ใช้งานได้ &gt; เวอร์ชันใหม่</em>)
+                        </li>
+                        <li>
+                          นำ URL ที่ลงท้ายด้วย <span className="font-mono text-sky-300">/exec</span> มาวางในช่องด้านบน กด <strong className="text-white">บันทึกลิงก์</strong> &gt; <strong className="text-white">อัปเดตผ่าน Apps Script ทันที</strong> &gt; แล้วกด <strong className="text-emerald-300">เปิดอัปเดตทุก 1 ชม. ในชีท</strong> (หรือรีเฟรช Google Sheets แล้วกดเมนู <strong className="text-white">🔄 Buddy Heal Jai &gt; เปิดอัปเดตอัตโนมัติทุก 1 ชม.</strong>)
+                        </li>
+                      </ol>
+                      <pre className="max-h-52 overflow-auto rounded-lg bg-slate-900 border border-slate-800 p-3 text-[11px] font-mono text-slate-300 leading-relaxed whitespace-pre">
+                        {appsScriptCode}
+                      </pre>
+                    </div>
+                  )}
+                </div>
+              </div>
             </section>
 
             {/* KPI Cards (Strictly Logged-In Accounts Only) */}
