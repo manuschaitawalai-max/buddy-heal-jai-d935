@@ -132,7 +132,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
   const [config, setConfig] = useState<PublicAnalyticsConfig | null>(null);
   const [sheetInput, setSheetInput] = useState('');
   const [newSheetTitle, setNewSheetTitle] = useState(
-    'Buddy Heal Jai - สถิติบัญชีผู้ใช้งานทั้งหมด (Live Firebase)'
+    'Mind Space - สถิติบัญชีผู้ใช้งานทั้งหมด (Live Firebase)'
   );
   const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
 
@@ -636,7 +636,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
         appsScriptUrl: config?.appsScriptUrl || '',
         spreadsheetId: id,
         spreadsheetUrl: url,
-        spreadsheetTitle: config?.spreadsheetTitle || 'Buddy Heal Jai - Backoffice Analytics',
+        spreadsheetTitle: config?.spreadsheetTitle || 'Mind Space - Backoffice Analytics',
       });
       const updatedCfg = await loadPublicAnalyticsConfig();
       setConfig(updatedCfg);
@@ -801,7 +801,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
         appsScriptUrl: trimmed,
         spreadsheetId: linkedSpreadsheetId || config?.spreadsheetId || '',
         spreadsheetUrl: fallbackUrl,
-        spreadsheetTitle: config?.spreadsheetTitle || 'Buddy Heal Jai - Backoffice Analytics',
+        spreadsheetTitle: config?.spreadsheetTitle || 'Mind Space - Backoffice Analytics',
       });
       const updatedCfg = await loadPublicAnalyticsConfig();
       setConfig(updatedCfg);
@@ -845,7 +845,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
           appsScriptUrl: candidateUrl,
           spreadsheetId: linkedSpreadsheetId || config?.spreadsheetId || '',
           spreadsheetUrl: fallbackUrl,
-          spreadsheetTitle: config?.spreadsheetTitle || 'Buddy Heal Jai - Backoffice Analytics',
+          spreadsheetTitle: config?.spreadsheetTitle || 'Mind Space - Backoffice Analytics',
         });
         const refreshedCfg = await loadPublicAnalyticsConfig();
         setConfig(refreshedCfg);
@@ -887,7 +887,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
           appsScriptUrl: candidateUrl,
           spreadsheetId: linkedSpreadsheetId || config?.spreadsheetId || '',
           spreadsheetUrl: fallbackUrl,
-          spreadsheetTitle: config?.spreadsheetTitle || 'Buddy Heal Jai - Backoffice Analytics',
+          spreadsheetTitle: config?.spreadsheetTitle || 'Mind Space - Backoffice Analytics',
         });
         const refreshedCfg = await loadPublicAnalyticsConfig();
         setConfig(refreshedCfg);
@@ -898,7 +898,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
     } catch (err) {
       const formatted = formatAuthOrSheetsError(
         err,
-        'ไม่สามารถตั้งเวลาอัปเดตทุก 1 ชั่วโมงใน Google Sheets ได้ (กรุณากดเมนู 🔄 Buddy Heal Jai > เปิดอัปเดตอัตโนมัติทุก 1 ชม. ในชีทโดยตรง)'
+        'ไม่สามารถตั้งเวลาอัปเดตทุก 1 ชั่วโมงใน Google Sheets ได้ (กรุณากดเมนู 🔄 Mind Space > เปิดอัปเดตอัตโนมัติทุก 1 ชม. ในชีทโดยตรง)'
       );
       if (formatted) setErrorBanner(formatted);
     } finally {
@@ -1042,7 +1042,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
             </div>
             <div className="min-w-0">
               <h1 className="text-sm sm:text-base font-bold text-slate-900 truncate">
-                Buddy Heal Jai • ระบบหลังบ้าน
+                Mind Space • ระบบหลังบ้าน
               </h1>
               <p className="text-[11px] sm:text-xs text-slate-500 truncate">
                 สถิติสดจาก Firebase เฉพาะบัญชีที่ล็อกอิน (ไม่รวม Guest)
@@ -1156,7 +1156,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                 <FileSpreadsheet className="w-8 h-8" />
               </div>
               <h2 className="text-lg sm:text-xl font-bold text-slate-900">
-                เข้าสู่ระบบหลังบ้าน Buddy Heal Jai
+                เข้าสู่ระบบหลังบ้าน Mind Space
               </h2>
               <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
                 ล็อกอินด้วยบัญชี Gmail แอดมิน เพื่อดูสถิติบัญชีที่สมัครใช้งานจริงจาก Firebase สร้าง/อัปเดต Google Sheets ครบทั้ง 7 แท็บ และจัดการรายชื่อแอดมิน
@@ -1464,7 +1464,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                         type: 'create',
                         title:
                           newSheetTitle.trim() ||
-                          'Buddy Heal Jai - สถิติบัญชีผู้ใช้งานทั้งหมด (Live Firebase)',
+                          'Mind Space - สถิติบัญชีผู้ใช้งานทั้งหมด (Live Firebase)',
                       });
                     }}
                     className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-gradient-to-r from-emerald-500 via-emerald-600 to-teal-600 hover:from-emerald-600 hover:via-emerald-700 hover:to-teal-700 text-white font-bold text-xs sm:text-sm shadow-md hover:shadow-lg transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 active:scale-[0.99]"
@@ -1498,7 +1498,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                     </div>
                     <p className="text-xs text-slate-300">
                       {config?.spreadsheetUrl
-                        ? `ไฟล์ที่เชื่อมต่ออยู่: ${config.spreadsheetTitle || 'Buddy Heal Jai Analytics'}`
+                        ? `ไฟล์ที่เชื่อมต่ออยู่: ${config.spreadsheetTitle || 'Mind Space Analytics'}`
                         : 'วางลิงก์ Google Sheets ที่ต้องการเขียนทับด้วยสถิติล่าสุดจาก Firebase'}
                     </p>
                     <div className="flex gap-1.5">
@@ -1567,7 +1567,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                     <FileSpreadsheet className="w-4 h-4 text-emerald-400 shrink-0" />
                     <span className="text-slate-300">Google Sheets ปัจจุบัน:</span>
                     <strong className="text-white truncate max-w-xs sm:max-w-md">
-                      {config.spreadsheetTitle || 'Buddy Heal Jai - สถิติบัญชีผู้ใช้งาน'}
+                      {config.spreadsheetTitle || 'Mind Space - สถิติบัญชีผู้ใช้งาน'}
                     </strong>
                   </div>
                   <div className="flex items-center gap-2">
@@ -1801,7 +1801,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                           กด <strong className="text-white">ทำให้ใช้งานได้ (Deploy) &gt; การทำให้ใช้งานได้รายการใหม่</strong> เลือกประเภท <strong className="text-white">เว็บแอป (Web app)</strong> &bull; ดำเนินการในชื่อ <strong className="text-white">ฉัน (Me)</strong> &bull; ผู้ที่มีสิทธิ์เข้าถึง <strong className="text-white">ทุกคน (Anyone)</strong> (หากอัปเดตโค้ดใหม่ให้เลือก <em>จัดการการทำให้ใช้งานได้ &gt; เวอร์ชันใหม่</em>)
                         </li>
                         <li>
-                          นำ URL ที่ลงท้ายด้วย <span className="font-mono text-sky-300">/exec</span> มาวางในช่องด้านบน กด <strong className="text-white">บันทึกลิงก์</strong> &gt; <strong className="text-white">อัปเดตผ่าน Apps Script ทันที</strong> &gt; แล้วกด <strong className="text-emerald-300">เปิดอัปเดตทุก 1 ชม. ในชีท</strong> (หรือรีเฟรช Google Sheets แล้วกดเมนู <strong className="text-white">🔄 Buddy Heal Jai &gt; เปิดอัปเดตอัตโนมัติทุก 1 ชม.</strong>)
+                          นำ URL ที่ลงท้ายด้วย <span className="font-mono text-sky-300">/exec</span> มาวางในช่องด้านบน กด <strong className="text-white">บันทึกลิงก์</strong> &gt; <strong className="text-white">อัปเดตผ่าน Apps Script ทันที</strong> &gt; แล้วกด <strong className="text-emerald-300">เปิดอัปเดตทุก 1 ชม. ในชีท</strong> (หรือรีเฟรช Google Sheets แล้วกดเมนู <strong className="text-white">🔄 Mind Space &gt; เปิดอัปเดตอัตโนมัติทุก 1 ชม.</strong>)
                         </li>
                       </ol>
                       <pre className="max-h-52 overflow-auto rounded-lg bg-slate-900 border border-slate-800 p-3 text-[11px] font-mono text-slate-300 leading-relaxed whitespace-pre">

@@ -131,8 +131,7 @@ export function HomeView({ state, onNavigate, onAddPoints }: HomeViewProps) {
 
             <div>
               <h1 className="text-2xl sm:text-4xl font-bold text-ink leading-snug">
-                Buddy Heal Jai{' '}
-                <span className="text-pink-500 block sm:inline text-xl sm:text-3xl">(บัดดี้ฮีลใจ)</span>
+                Mind Space
               </h1>
               <p className="text-sm sm:text-lg font-display text-sky-800/90 mt-1">
                 “คัดกรอง ป้องกัน เยียวยาเบื้องต้น และส่งต่อปลอดภัย • ภารกิจ 21 วัน”

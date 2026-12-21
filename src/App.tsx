@@ -2305,7 +2305,7 @@ export default function App() {
         ) : gateStage === 'pretest' ? (
           <StressPreTestGate
             lockedMode
-            activityTitle="Buddy Heal Jai (บัดดี้ฮีลใจ)"
+            activityTitle="Mind Space"
             initialNeeds={appState.userNeeds}
             isLoggedIn={appState.student.loggedIn}
             studentName={appState.student.name}
@@ -2418,7 +2418,7 @@ export default function App() {
 
         <footer className="mt-10 pt-5 border-t border-sky-100 text-center text-xs text-ink-muted space-y-1.5">
           <p className="font-display font-semibold text-ink">
-            Buddy Heal Jai (บัดดี้ฮีลใจ) • Mind Quest &amp; 21-Day Wellbeing Challenge
+            Mind Space • Mind Quest &amp; 21-Day Wellbeing Challenge
           </p>
           <p>
             พื้นที่ปลอดภัยสำหรับนักศึกษาพยาบาล • หากต้องการความช่วยเหลือเร่งด่วน โทร{' '}

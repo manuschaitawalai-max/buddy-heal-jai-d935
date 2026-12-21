@@ -421,7 +421,7 @@ export function ProgressView({
   const handleExportPdpaJson = () => {
     const safeExport = {
       exportedAt: new Date().toISOString(),
-      app: 'Buddy Heal Jai & Mind Quest',
+      app: 'Mind Space',
       student: {
         displayName: !isDefaultPlaceholderName(state.student.name)
           ? state.student.name
@@ -453,7 +453,7 @@ export function ProgressView({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `buddy-heal-jai-pdpa-export-${getLocalDateKey(new Date())}.json`;
+    a.download = `mind-space-pdpa-export-${getLocalDateKey(new Date())}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -482,7 +482,7 @@ export function ProgressView({
       return `${i + 1}. [${f.testerRole}] คะแนนความพึงพอใจ ${f.usabilityScore}/5 | ${issueLabel} | อุปกรณ์: ${f.deviceInfo}\n   ความเห็น: ${f.comment}`;
     });
     const text = [
-      '🧪 รายงานผลการทดสอบการใช้งานจริง (UAT) • Buddy Heal Jai',
+      '🧪 รายงานผลการทดสอบการใช้งานจริง (UAT) • Mind Space',
       `จำนวนผู้ทดลองบันทึก: ${state.testFeedbacks.length} รายการ`,
       ...(rows.length ? rows : ['ยังไม่มีรายการบันทึก']),
     ].join('\n');

@@ -1185,7 +1185,7 @@ export async function createMasterAnalyticsSpreadsheet(
   workbook: MasterAnalyticsWorkbook
 ): Promise<{ spreadsheetId: string; spreadsheetUrl: string; title: string }> {
   const cleanTitle =
-    title.trim() || `Buddy Heal Jai - สถิติบัญชีผู้ใช้งาน (${formatThaiDateTime(Date.now())})`;
+    title.trim() || `Mind Space - สถิติบัญชีผู้ใช้งาน (${formatThaiDateTime(Date.now())})`;
 
   const createPayload = {
     properties: {
@@ -1431,7 +1431,7 @@ export async function updateExistingAnalyticsSpreadsheet(
     spreadsheetUrl:
       meta.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
     updatedCells: batchRes.totalUpdatedCells || 0,
-    title: meta.properties?.title || 'Buddy Heal Jai - Backoffice Analytics',
+    title: meta.properties?.title || 'Mind Space - Backoffice Analytics',
   };
 }
 
@@ -1443,7 +1443,7 @@ function escapeCsvCell(val: SheetCellValue): string {
   return s;
 }
 
-export function downloadWorkbookTabAsCsv(tab: AnalyticsSheetTab, prefix = 'buddy_heal_jai'): void {
+export function downloadWorkbookTabAsCsv(tab: AnalyticsSheetTab, prefix = 'mind_space'): void {
   const lines = [
     tab.headers.map(escapeCsvCell).join(','),
     ...tab.rows.map((row) => row.map(escapeCsvCell).join(',')),
@@ -1863,7 +1863,7 @@ export async function setupAppsScriptHourlyTrigger(
     return {
       mode: 'no-cors',
       message:
-        'ส่งคำสั่งเปิดการตั้งเวลาอัปเดตทุก 1 ชั่วโมงไปยัง Google Sheets แล้ว (หากเพิ่งวางโค้ดใหม่ แนะนำกดเมนู "🔄 Buddy Heal Jai > เปิดอัปเดตอัตโนมัติทุก 1 ชม." ใน Google Sheets ด้วย 1 ครั้ง)',
+        'ส่งคำสั่งเปิดการตั้งเวลาอัปเดตทุก 1 ชั่วโมงไปยัง Google Sheets แล้ว (หากเพิ่งวางโค้ดใหม่ แนะนำกดเมนู "🔄 Mind Space > เปิดอัปเดตอัตโนมัติทุก 1 ชม." ใน Google Sheets ด้วย 1 ครั้ง)',
     };
   }
 }
@@ -2084,7 +2084,7 @@ export function buildSingleUserAppsScriptPayload(
 
 export function generateAutoSyncAppsScriptCode(): string {
   return `// ============================================================
-// Buddy Heal Jai (บัดดี้ฮีลใจ) - Google Sheets 24/7 Auto-Sync
+// Mind Space - Google Sheets 24/7 Auto-Sync
 // วิธีติดตั้ง:
 // 1. เปิด Google Sheets ที่ต้องการ -> เมนู "ส่วนขยาย" (Extensions) > "Apps Script"
 // 2. ลบโค้ดเดิมทั้งหมด แล้ววางโค้ดนี้ลงไปและกดบันทึก (Ctrl+S)
@@ -2092,7 +2092,7 @@ export function generateAutoSyncAppsScriptCode(): string {
 //    - ประเภท: เว็บแอป (Web app)
 //    - ดำเนินการในชื่อ: ฉัน (Me)
 //    - ผู้ที่มีสิทธิ์เข้าถึง: ทุกคน (Anyone)
-// 4. คัดลอก URL ที่ลงท้ายด้วย /exec มาวางในระบบหลังบ้านเว็บ Buddy Heal Jai
+// 4. คัดลอก URL ที่ลงท้ายด้วย /exec มาวางในระบบหลังบ้านเว็บ Mind Space
 // ============================================================
 
 function sanitizeCell_(val) {
@@ -2453,7 +2453,7 @@ function menuRefreshNow_() {
 function onOpen() {
   try {
     SpreadsheetApp.getUi()
-      .createMenu('🔄 Buddy Heal Jai')
+      .createMenu('🔄 Mind Space')
       .addItem('⏰ เปิดอัปเดตอัตโนมัติทุก 1 ชม.', 'menuEnableHourly_')
       .addItem('🔄 คำนวณภาพรวมสถิติใหม่ทันที', 'menuRefreshNow_')
       .addSeparator()
@@ -2466,7 +2466,7 @@ function onOpen() {
 
 function doGet() {
   return ContentService
-    .createTextOutput(JSON.stringify({ ok: true, service: 'Buddy Heal Jai Auto-Sync Webhook' }))
+    .createTextOutput(JSON.stringify({ ok: true, service: 'Mind Space Auto-Sync Webhook' }))
     .setMimeType(ContentService.MimeType.JSON);
 }
 

@@ -113,7 +113,7 @@ export function EntryAuthGate({
           <div className="lg:col-span-5 flex flex-col justify-between gap-5 text-center lg:text-left">
             <div className="space-y-3">
               <p className="text-xs font-display font-semibold text-sky-700">
-                Buddy Heal Jai · บัดดี้ฮีลใจ
+                Mind Space
               </p>
               <h1 className="text-2xl sm:text-3xl font-bold text-ink leading-snug">
                 ยินดีต้อนรับสู่พื้นที่ดูแลใจ
@@ -136,7 +136,7 @@ export function EntryAuthGate({
               <ol className="space-y-1.5 text-xs text-ink-muted leading-relaxed">
                 <li>1. สมัครสมาชิกตั้งชื่อผู้ใช้งาน (Username) และเข้าสู่ระบบด้วยอีเมล @bcn.ac.th (เข้าใช้งานได้ทุกเครื่อง) หรือเลือกเข้าใช้งานโดยไม่ล็อกอิน</li>
                 <li>2. ทำแบบประเมิน Pre-test (T-PSS-10) ประจำวัน วันละ 1 ครั้ง</li>
-                <li>3. เข้าสู่หน้าแรก Buddy Heal Jai เพื่อรับกิจกรรมดูแลใจเฉพาะคุณ</li>
+                <li>3. เข้าสู่หน้าแรก Mind Space เพื่อรับกิจกรรมดูแลใจเฉพาะคุณ</li>
               </ol>
             </div>
           </div>

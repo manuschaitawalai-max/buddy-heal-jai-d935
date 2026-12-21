@@ -80,7 +80,7 @@ export function StressPreTestGate({
             </h2>
             <p className="text-xs sm:text-sm text-ink-muted mt-1 leading-relaxed">
               {lockedMode
-                ? 'กรุณาทำแบบประเมินความเครียดประจำวัน (T-PSS-10) วันละ 1 ครั้งให้ครบก่อนเข้าสู่หน้าแรกของบัดดี้ฮีลใจ เพื่อประเมินระดับความเครียด (ปกติ · ปานกลาง · สูง) และจัดกิจกรรมดูแลใจที่เหมาะสมกับคุณวันนี้ค่ะ'
+                ? 'กรุณาทำแบบประเมินความเครียดประจำวัน (T-PSS-10) วันละ 1 ครั้งให้ครบก่อนเข้าสู่หน้าแรกของ Mind Space เพื่อประเมินระดับความเครียด (ปกติ · ปานกลาง · สูง) และจัดกิจกรรมดูแลใจที่เหมาะสมกับคุณวันนี้ค่ะ'
                 : 'เพื่อความปลอดภัยและให้ระบบแนะนำเกมหรือกิจกรรมที่เหมาะกับระดับความเครียดของคุณจริง ๆ (ระดับปกติ · ระดับปานกลาง · ระดับสูง) กรุณาทำแบบวัดความรู้สึกเครียด (T-PSS-10) ทั้ง 11 ข้อด้านล่างก่อนเริ่มกิจกรรมค่ะ'}
             </p>
           </div>
@@ -136,7 +136,7 @@ export function StressPreTestGate({
           {/* User Needs Check-in */}
           <div className="space-y-2 pb-2 border-b border-slate-100">
             <p className="font-display font-bold text-sm text-ink">
-              ก. วันนี้คุณต้องการให้ Buddy Heal Jai ช่วยดูแลเรื่องใดเป็นพิเศษ? (เลือกได้มากกว่า 1 ข้อ)
+              ก. วันนี้คุณต้องการให้ Mind Space ช่วยดูแลเรื่องใดเป็นพิเศษ? (เลือกได้มากกว่า 1 ข้อ)
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {USER_NEED_OPTIONS.map((opt) => {
@@ -247,7 +247,7 @@ export function StressPreTestGate({
               className="w-full sm:w-auto min-h-[46px] px-6 py-3 rounded-2xl bg-gradient-to-r from-[#60B5FF] to-[#5CC9A7] text-white font-display font-semibold text-sm shadow-md hover:opacity-95 transition shrink-0"
             >
               {lockedMode
-                ? '✅ บันทึก Pre-test & เข้าสู่หน้าแรก Buddy Heal Jai'
+                ? '✅ บันทึก Pre-test & เข้าสู่หน้าแรก Mind Space'
                 : '✅ บันทึก Pre-test & รับคำแนะนำเฉพาะคุณ'}
             </button>
           </div>

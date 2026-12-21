@@ -84,10 +84,7 @@ export function HeaderNav({
             </div>
             <div className="min-w-0">
               <span className="font-display font-bold text-xs sm:text-base text-ink tracking-tight block leading-tight truncate">
-                Buddy Heal Jai{' '}
-                <span className="text-sky-600 font-semibold text-[11px] sm:text-sm hidden xs:inline">
-                  (บัดดี้ฮีลใจ)
-                </span>
+                Mind Space
               </span>
               <div className="flex items-center gap-1.5 min-w-0 mt-0.5">
                 <span className="text-[11px] font-display font-semibold text-sky-800 truncate max-w-[140px] sm:max-w-[220px]">

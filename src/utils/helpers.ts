@@ -520,7 +520,7 @@ export function buildLineSummary(
       ? state.student.username.split('@')[0]
       : 'ผู้ใช้งานแอปพลิเคชัน';
   const lines = [
-    '💙 สรุปผลการดูแลสุขภาพจิต (Buddy Heal Jai)',
+    '💙 สรุปผลการดูแลสุขภาพจิต (Mind Space)',
     `👤 บัญชีผู้ใช้งาน: ${displayHandle}`,
     `📅 วันที่: ${formatThaiDate(new Date())}`,
   ];

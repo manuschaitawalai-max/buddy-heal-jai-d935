@@ -1628,7 +1628,7 @@ export async function savePublicAnalyticsConfig(input: {
     appsScriptUrl: cleanScriptUrl,
     spreadsheetId: cleanId,
     spreadsheetUrl: cleanUrl,
-    spreadsheetTitle: clampStr(input.spreadsheetTitle || 'Buddy Heal Jai - Backoffice Analytics', 160),
+    spreadsheetTitle: clampStr(input.spreadsheetTitle || 'Mind Space - Backoffice Analytics', 160),
     updatedByEmail: clampStr(adminAuth.currentUser.email.toLowerCase(), 120),
     updatedAt: serverTimestamp(),
   });

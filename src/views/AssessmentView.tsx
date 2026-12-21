@@ -180,7 +180,7 @@ export function AssessmentView({
       ? state.student.username.split('@')[0]
       : 'ผู้ใช้งานแอปพลิเคชัน';
     const summary = [
-      '📩 คำขอรับคำปรึกษา / ส่งต่อ (Buddy Heal Jai)',
+      '📩 คำขอรับคำปรึกษา / ส่งต่อ (Mind Space)',
       `• บัญชีผู้ส่ง: ${senderHandle}`,
       `• ส่งถึง: ${channel}`,
       `• ระดับความเร่งด่วน: ${urgency}`,
@@ -223,7 +223,7 @@ export function AssessmentView({
   const handleSubmitAssessment3 = (e: React.FormEvent) => {
     e.preventDefault();
     if (!hasUsedInnovationForPostTest(state)) {
-      onToast('🔒', 'กรุณาทดลองใช้งานกิจกรรมใน Buddy Heal Jai อย่างน้อย 1 กิจกรรมก่อนค่ะ');
+      onToast('🔒', 'กรุณาทดลองใช้งานกิจกรรมใน Mind Space อย่างน้อย 1 กิจกรรมก่อนค่ะ');
       return;
     }
     const answers: number[] = [];
@@ -647,7 +647,7 @@ export function AssessmentView({
                     การดูแลระดับสูงและสัญญาณความเสี่ยง: ติดต่อผู้เชี่ยวชาญ / หน่วยให้คำปรึกษาของสถาบันทันที
                   </h4>
                   <p className="text-xs sm:text-sm text-rose-950 mt-1 leading-relaxed">
-                    <strong>ข้อกำหนดความปลอดภัย:</strong> แอปและเกมใน Buddy Heal Jai ไม่ใช้ทดแทนการดูแลจากผู้เชี่ยวชาญ
+                    <strong>ข้อกำหนดความปลอดภัย:</strong> แอปและเกมใน Mind Space ไม่ใช้ทดแทนการดูแลจากผู้เชี่ยวชาญ
                     กรุณาติดต่อหน่วยให้คำปรึกษาและแนะแนวนักศึกษา วิทยาลัยพยาบาลบรมราชชนนี กรุงเทพ อาจารย์ที่ปรึกษา
                     หรือสายด่วนสุขภาพจิตด้านล่างได้เลยค่ะ
                   </p>
@@ -1056,7 +1056,7 @@ export function AssessmentView({
           <div className="rounded-2xl bg-amber-50/90 border border-amber-200 p-4 space-y-2.5">
             <p className="text-xs sm:text-sm text-amber-950 leading-relaxed">
               <strong>⏳ แบบประเมินนี้เปิดให้ทำเฉพาะหลังใช้นวัตกรรม:</strong>{' '}
-              กรุณาทดลองใช้งานกิจกรรมใน Buddy Heal Jai อย่างน้อย 1 กิจกรรม (เช่น เช็กอินอารมณ์,
+              กรุณาทดลองใช้งานกิจกรรมใน Mind Space อย่างน้อย 1 กิจกรรม (เช่น เช็กอินอารมณ์,
               ภารกิจ Mind Quest, เกมคลายเครียด หรือมุมฮีลใจ) ระบบจะปลดล็อกแบบประเมินที่ 3
               ให้อัตโนมัติทันทีค่ะ
             </p>
