@@ -434,7 +434,7 @@ export function MindQuestView({
             <span
               className={`text-xs font-display font-bold px-3 py-1 rounded-full border ${tierMeta.badgeClass}`}
             >
-              ผล Pre-test ของคุณ: {tierMeta.badgeText} ({preRecord.score}/40)
+              ผล Pre-test ST-20 ของคุณ: {tierMeta.badgeText} ({preRecord.score}/60)
             </span>
             <span className="text-xs font-display font-semibold text-sky-800">
               ⭐ เกมแนะนำอัตโนมัติ: เกมที่ {plan.recommendedMqGames.join(', ')}

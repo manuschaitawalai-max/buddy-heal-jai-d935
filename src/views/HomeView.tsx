@@ -244,7 +244,7 @@ export function HomeView({ state, onNavigate, onAddPoints }: HomeViewProps) {
                 </div>
                 {followUp && (
                   <div className="bg-pastelCream px-4 py-2 rounded-2xl border border-amber-200 text-xs font-display font-semibold text-ink">
-                    Before → After: {followUp.preScore}/40 → {followUp.postScore}/40 (
+                    Before → After (ST-20): {followUp.preScore}/60 → {followUp.postScore}/60 (
                     {followUp.scoreDiff < 0
                       ? `ลดลง ${Math.abs(followUp.scoreDiff)} คะแนน`
                       : followUp.scoreDiff > 0

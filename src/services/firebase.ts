@@ -726,7 +726,7 @@ export async function ensureCloudUserProfile(uid: string, state: AppState): Prom
   const hasPost = Boolean(state.stressPost);
   const stressDiff =
     state.stressPre && state.stressPost
-      ? clampNum(state.stressPre.score - state.stressPost.score, -40, 40)
+      ? clampNum(state.stressPre.score - state.stressPost.score, -60, 60)
       : 0;
 
   const payloadBase = {
@@ -767,10 +767,10 @@ export async function ensureCloudUserProfile(uid: string, state: AppState): Prom
     latestMoodAt: clampNum(latestMood?.timestamp ?? 0, 0, Number.MAX_SAFE_INTEGER),
     moodCount: clampNum(moodCount, 0, 10000),
     moodAvgScore: clampNum(moodAvgScore, 0, 5),
-    preStressScore: hasPre ? clampNum(state.stressPre?.score, -1, 40) : -1,
+    preStressScore: hasPre ? clampNum(state.stressPre?.score, -1, 60) : -1,
     preStressTier: clampStr(state.stressPre?.tier || '', 20),
     preStressAt: clampNum(state.stressPre?.timestamp ?? 0, 0, Number.MAX_SAFE_INTEGER),
-    postStressScore: hasPost ? clampNum(state.stressPost?.score, -1, 40) : -1,
+    postStressScore: hasPost ? clampNum(state.stressPost?.score, -1, 60) : -1,
     postStressTier: clampStr(state.stressPost?.tier || '', 20),
     postStressAt: clampNum(state.stressPost?.timestamp ?? 0, 0, Number.MAX_SAFE_INTEGER),
     stressDiff,
@@ -918,7 +918,7 @@ export async function saveAssessmentToCloud(
     await setDoc(doc(db, 'users', uid, 'assessments', docId), {
       ownerId: uid,
       kind: payload.kind,
-      answers: (payload.answers || []).slice(0, 12).map((n) => clampNum(n, 0, 5)),
+      answers: (payload.answers || []).slice(0, 20).map((n) => clampNum(n, 0, 5)),
       total: clampNum(payload.total, 0, 100),
       average: clampNum(payload.average, 0, 5),
       ...(payload.extraScore !== undefined ? { extraScore: clampNum(payload.extraScore, 0, 10) } : {}),
@@ -942,10 +942,10 @@ export async function addStressLogToCloud(uid: string, rec: StressTestRecord): P
     await setDoc(doc(db, 'users', uid, 'stressLogs', docId), {
       ownerId: uid,
       phase: rec.phase,
-      score: clampNum(rec.score, 0, 40),
+      score: clampNum(rec.score, 0, 60),
       safety: clampNum(rec.safety, 0, 2),
       tier: rec.tier,
-      answers: (rec.answers || []).slice(0, 10).map((n) => clampNum(n, 0, 4)),
+      answers: (rec.answers || []).slice(0, 20).map((n) => clampNum(n, 0, 4)),
       needs: (rec.needs || []).slice(0, 6).map((n) => clampStr(n, 40)),
       timestamp: rec.timestamp,
       createdAt: serverTimestamp(),
@@ -1296,7 +1296,7 @@ export async function syncMissingSubcollectionsToCloud(
         kind: 'stress_pre',
         answers: pre.answers.length ? pre.answers : [0],
         total: pre.score,
-        average: Number((pre.score / 10).toFixed(2)),
+        average: Number((pre.score / 20).toFixed(2)),
         extraScore: pre.safety,
         tierLabel: STRESS_TIER_META[pre.tier].thaiLabel,
         needs: pre.needs,
@@ -1312,7 +1312,7 @@ export async function syncMissingSubcollectionsToCloud(
         kind: 'stress_post',
         answers: post.answers.length ? post.answers : [0],
         total: post.score,
-        average: Number((post.score / 10).toFixed(2)),
+        average: Number((post.score / 20).toFixed(2)),
         extraScore: post.safety,
         tierLabel: STRESS_TIER_META[post.tier].thaiLabel,
         needs: post.needs,
@@ -1340,9 +1340,9 @@ export async function syncMissingSubcollectionsToCloud(
     tasks.push(
       saveAssessmentToCloud(uid, 'stress', {
         kind: 'stress_screen',
-        answers: [Math.min(4, Math.max(0, Math.round(la.score / 10)))],
+        answers: [Math.min(3, Math.max(0, Math.round(la.score / 20)))],
         total: la.score,
-        average: Number((la.score / 10).toFixed(2)),
+        average: Number((la.score / 20).toFixed(2)),
         extraScore: la.safety,
         timestamp: la.timestamp,
       })
@@ -1816,7 +1816,7 @@ export async function syncAppUserStatsToCloud(
   const hasPost = Boolean(state.stressPost);
   const stressDiff =
     state.stressPre && state.stressPost
-      ? clampNum(state.stressPre.score - state.stressPost.score, -40, 40)
+      ? clampNum(state.stressPre.score - state.stressPost.score, -60, 60)
       : 0;
   const { completedCount, skippedCount } = get21DayStats(state.challenge21);
   const latestFb = extra?.feedback || state.testFeedbacks[0];
@@ -1865,11 +1865,11 @@ export async function syncAppUserStatsToCloud(
       latestMoodAt: clampNum(latestMood?.timestamp ?? 0, 0, Number.MAX_SAFE_INTEGER),
       moodCount: clampNum(moodCount, 0, 10000),
       moodAvgScore: clampNum(moodAvgScore, 0, 5),
-      preStressScore: hasPre ? clampNum(state.stressPre?.score, -1, 40) : -1,
+      preStressScore: hasPre ? clampNum(state.stressPre?.score, -1, 60) : -1,
       preStressTier: clampStr(state.stressPre?.tier || '', 20),
       preStressSafety: clampNum(state.stressPre?.safety ?? 0, 0, 2),
       preStressAt: clampNum(state.stressPre?.timestamp ?? 0, 0, Number.MAX_SAFE_INTEGER),
-      postStressScore: hasPost ? clampNum(state.stressPost?.score, -1, 40) : -1,
+      postStressScore: hasPost ? clampNum(state.stressPost?.score, -1, 60) : -1,
       postStressTier: clampStr(state.stressPost?.tier || '', 20),
       postStressSafety: clampNum(state.stressPost?.safety ?? 0, 0, 2),
       postStressAt: clampNum(state.stressPost?.timestamp ?? 0, 0, Number.MAX_SAFE_INTEGER),
@@ -1927,7 +1927,7 @@ export async function syncAppAccountAnalyticsToCloud(state: AppState): Promise<v
   const hasPost = Boolean(state.stressPost);
   const stressDiff =
     state.stressPre && state.stressPost
-      ? clampNum(state.stressPre.score - state.stressPost.score, -40, 40)
+      ? clampNum(state.stressPre.score - state.stressPost.score, -60, 60)
       : 0;
   const { completedCount, skippedCount } = get21DayStats(state.challenge21);
   const normalizedCompletedGames = Array.from(
@@ -1941,7 +1941,7 @@ export async function syncAppAccountAnalyticsToCloud(state: AppState): Promise<v
   const normalizeAnswers = (arr?: number[]): number[] =>
     Array.isArray(arr)
       ? arr
-          .slice(0, 12)
+          .slice(0, 20)
           .map((n) => Number(n))
           .filter((n) => Number.isFinite(n))
       : [];
@@ -1958,7 +1958,7 @@ export async function syncAppAccountAnalyticsToCloud(state: AppState): Promise<v
 
   const recentStressLogs = (state.stressHistory || []).slice(0, 40).map((s) => ({
     phase: s.phase === 'post' ? 'post' : 'pre',
-    score: clampNum(s.score ?? 0, 0, 40),
+    score: clampNum(s.score ?? 0, 0, 60),
     safety: clampNum(s.safety ?? 0, 0, 2),
     tier:
       s.tier === 'normal' || s.tier === 'moderate' || s.tier === 'high'
@@ -2030,12 +2030,12 @@ export async function syncAppAccountAnalyticsToCloud(state: AppState): Promise<v
     },
     assessments: {
       lastStressTier: lastTier,
-      preStressScore: hasPre ? clampNum(state.stressPre?.score, -1, 40) : -1,
+      preStressScore: hasPre ? clampNum(state.stressPre?.score, -1, 60) : -1,
       preStressTier: clampStr(state.stressPre?.tier || '', 20),
       preStressSafety: clampNum(state.stressPre?.safety ?? 0, 0, 2),
       preStressAt: clampNum(state.stressPre?.timestamp ?? 0, 0, Number.MAX_SAFE_INTEGER),
       preStressAnswers: normalizeAnswers(state.stressPre?.answers),
-      postStressScore: hasPost ? clampNum(state.stressPost?.score, -1, 40) : -1,
+      postStressScore: hasPost ? clampNum(state.stressPost?.score, -1, 60) : -1,
       postStressTier: clampStr(state.stressPost?.tier || '', 20),
       postStressSafety: clampNum(state.stressPost?.safety ?? 0, 0, 2),
       postStressAt: clampNum(state.stressPost?.timestamp ?? 0, 0, Number.MAX_SAFE_INTEGER),

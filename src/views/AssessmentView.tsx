@@ -20,10 +20,13 @@ import {
   interpretSelfManagementLevel,
 } from '../utils/helpers';
 import {
+  classifySt20Level,
   classifyStressTier,
   evaluatePrePostFollowUp,
   getPersonalizedPlan,
-  scoreTpss10,
+  scoreSt20,
+  ST20_LEVEL_LIST,
+  ST20_MAX_SCORE,
   STRESS_TIER_META,
   USER_NEED_OPTIONS,
 } from '../utils/stressSegmentation';
@@ -154,10 +157,10 @@ export function AssessmentView({
       answers.push(val);
     }
     if (safetyQ === null) {
-      onToast('📋', 'กรุณาตอบข้อคัดกรองความปลอดภัย (ข้อ 11) ก่อนนะ');
+      onToast('📋', 'กรุณาตอบข้อคัดกรองความปลอดภัย (ข้อ 21) ก่อนนะ');
       return;
     }
-    const totalScore = scoreTpss10(answers);
+    const totalScore = scoreSt20(answers);
     onSavePrePostStress(stressPhase, totalScore, safetyQ, answers, selectedNeeds);
     window.setTimeout(() => {
       stressResultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -256,12 +259,18 @@ export function AssessmentView({
     : state.lastAssessment
       ? classifyStressTier(state.lastAssessment.score, state.lastAssessment.safety)
       : null;
+  const activeSt20Level = latestStress
+    ? classifySt20Level(latestStress.score, latestStress.safety)
+    : state.lastAssessment
+      ? classifySt20Level(state.lastAssessment.score, state.lastAssessment.safety)
+      : null;
   const activePlan = activeTier ? getPersonalizedPlan(activeTier, state.userNeeds) : null;
   const activeTierMeta = activeTier ? STRESS_TIER_META[activeTier] : null;
   const followUpEval =
     state.stressPre && state.stressPost
       ? evaluatePrePostFollowUp(state.stressPre, state.stressPost)
       : null;
+  const answeredStressCount = Object.keys(stressAnswers).length;
 
   const preData = state.assessment2.pre;
   const postData = state.assessment2.post;
@@ -284,10 +293,10 @@ export function AssessmentView({
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 min-w-0">
           <div className="min-w-0">
             <span className="text-xs font-display font-semibold text-amber-700 bg-amber-50 px-3 py-1 rounded-full inline-block">
-              PRE-TEST &amp; POST-TEST • 3-TIER SEGMENTATION
+              PRE-TEST &amp; POST-TEST • STRESS TEST (ST-20) กรมสุขภาพจิต
             </span>
             <h2 className="text-xl sm:text-2xl font-bold text-ink mt-2">
-              แบบประเมินความเครียดก่อน–หลังกิจกรรม (Pre/Post) &amp; ระบบส่งต่อ
+              แบบประเมินและวิเคราะห์ความเครียดด้วยตนเอง (ST-20) ก่อน–หลังกิจกรรม
             </h2>
           </div>
 
@@ -317,13 +326,19 @@ export function AssessmentView({
           </div>
         </div>
 
-        <div className="rounded-2xl bg-sky-50/80 border border-sky-200 p-4 text-xs sm:text-sm text-sky-950 leading-relaxed space-y-1">
+        <div className="rounded-2xl bg-sky-50/80 border border-sky-200 p-4 text-xs sm:text-sm text-sky-950 leading-relaxed space-y-2">
           <p>
-            <strong>ℹ️ วัตถุประสงค์ &amp; ความปลอดภัย:</strong> แบบวัดความรู้สึกเครียด T-PSS-10 นี้ใช้คัดกรองความเครียดในรอบ 1 เดือนที่ผ่านมาออกเป็น 3 ระดับ
-            (<strong>ปกติ 0–13</strong> • <strong>ปานกลาง 14–26</strong> • <strong>สูง 27–40 หรือมีสัญญาณเสี่ยง</strong>)
-            เพื่อแนะนำกิจกรรมอัตโนมัติและติดตามผล Pre vs Post{' '}
-            <strong>โดยไม่ใช้เกมแทนการดูแลจากผู้เชี่ยวชาญ</strong>
+            <strong>ℹ️ เกณฑ์การให้คะแนน ST-20 (กรมสุขภาพจิต กระทรวงสาธารณสุข):</strong> คำถามจำนวน 20 ข้อ
+            (0 = ไม่เคยเลย · 1 = เป็นครั้งคราว · 2 = เป็นบ่อยๆ · 3 = เป็นประจำ) รวมคะแนนไม่เกิน <strong>60 คะแนน</strong>
           </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-1.5 text-[11px] sm:text-xs">
+            {ST20_LEVEL_LIST.map((lvl) => (
+              <div key={lvl.id} className="rounded-xl bg-white/90 border border-sky-100 px-2.5 py-1.5">
+                <span className="font-display font-bold text-ink block">{lvl.scoreRangeText}</span>
+                <span className="text-ink-muted">{lvl.shortLabel}</span>
+              </div>
+            ))}
+          </div>
         </div>
 
         <form onSubmit={handleSubmitStress} className="space-y-5">
@@ -354,12 +369,17 @@ export function AssessmentView({
             </div>
           </div>
 
-          <p className="font-display font-semibold text-sm text-ink">
-            ข.{' '}
-            {stressPhase === 'pre'
-              ? 'กำลังประเมินก่อนทำกิจกรรม (Pre-test T-PSS-10): ในรอบ 1 เดือนที่ผ่านมา บ่อยแค่ไหนที่คุณรู้สึกหรือคิดแบบนี้?'
-              : 'กำลังประเมินหลังทำกิจกรรม (Post-test T-PSS-10): หลังทำกิจกรรมผ่อนคลายแล้ว คุณรู้สึกหรือคิดอย่างไร?'}
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="font-display font-semibold text-sm text-ink">
+              ข.{' '}
+              {stressPhase === 'pre'
+                ? 'กำลังประเมินก่อนทำกิจกรรม (Pre-test ST-20): ในระยะเวลา 2 เดือนที่ผ่านมานี้ ท่านมีอาการ พฤติกรรมหรือความรู้สึกต่อไปนี้มากน้อยเพียงใด?'
+                : 'กำลังประเมินหลังทำกิจกรรม (Post-test ST-20): หลังทำกิจกรรมผ่อนคลายแล้ว ท่านมีอาการ พฤติกรรมหรือความรู้สึกต่อไปนี้มากน้อยเพียงใด?'}
+            </p>
+            <span className="text-xs font-display font-semibold px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 shrink-0">
+              ตอบแล้ว {answeredStressCount} / {STRESS_QUESTIONS.length} ข้อ
+            </span>
+          </div>
 
           <div className="space-y-4">
             {STRESS_QUESTIONS.map((qText, idx) => (
@@ -368,7 +388,7 @@ export function AssessmentView({
                 className="rounded-2xl bg-pastelCream/60 p-3.5 sm:p-4 border border-amber-100/80 space-y-2.5"
               >
                 <p className="font-display font-semibold text-sm sm:text-base text-ink">{qText}</p>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {STRESS_SCALE_LABELS.map((s) => {
                     const checked = stressAnswers[idx] === s.val;
                     return (
@@ -401,7 +421,7 @@ export function AssessmentView({
 
           <div className="rounded-2xl bg-rose-50/70 border border-rose-200 p-4 sm:p-5 space-y-3">
             <label className="block font-display font-semibold text-sm sm:text-base text-rose-950">
-              11. [ข้อคัดกรองความปลอดภัย] ในรอบ 1 เดือนที่ผ่านมา มีความรู้สึกเบื่อหน่ายชีวิตอย่างรุนแรง
+              21. [ข้อคัดกรองความปลอดภัย] ในระยะเวลา 2 เดือนที่ผ่านมา มีความรู้สึกเบื่อหน่ายชีวิตอย่างรุนแรง
               ท้อแท้จนไม่อยากอยู่ต่อ หรือมีความคิดทำร้ายตนเองบ้างหรือไม่?
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -444,7 +464,7 @@ export function AssessmentView({
       </div>
 
       {/* Segmentation, Personalized Pathway, Before/After & Follow-up Result Box */}
-      {latestStress && activeTierMeta && activePlan && (
+      {latestStress && activeTierMeta && activePlan && activeSt20Level && (
         <div
           ref={stressResultRef}
           className={`rounded-3xl bg-white p-5 sm:p-8 shadow-soft border-2 space-y-5 animate-view ${activeTierMeta.cardBorder}`}
@@ -452,27 +472,41 @@ export function AssessmentView({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
             <div className="min-w-0">
               <span
-                className={`text-xs font-display font-bold px-3 py-1 rounded-full border inline-block ${activeTierMeta.badgeClass}`}
+                className={`text-xs font-display font-bold px-3 py-1 rounded-full border inline-block ${activeSt20Level.badgeClass}`}
               >
-                {latestStress.phase === 'post' ? 'ผลประเมินหลังกิจกรรม (Post-test)' : 'ผลประเมินก่อนกิจกรรม (Pre-test)'} • {activeTierMeta.thaiLabel}
+                {latestStress.phase === 'post' ? 'ผลประเมินหลังกิจกรรม (Post-test ST-20)' : 'ผลประเมินก่อนกิจกรรม (Pre-test ST-20)'} • {activeSt20Level.shortLabel} ({activeSt20Level.scoreRangeText})
               </span>
               <h3 className={`text-xl sm:text-2xl font-bold mt-2 ${activeTierMeta.titleColor}`}>
-                {activeTierMeta.pathwayTitle}
+                {activeSt20Level.officialLabel}
               </h3>
               <p className="text-xs text-ink-muted mt-0.5">
                 บทบาทของแอป: {activeTierMeta.careRole}
               </p>
             </div>
             <div className="bg-pastelCream px-5 py-3 rounded-2xl border border-amber-200 text-center shrink-0">
-              <span className="text-xs text-ink-muted block">คะแนนความเครียด (เต็ม 40)</span>
+              <span className="text-xs text-ink-muted block">คะแนนความเครียด ST-20 (เต็ม {ST20_MAX_SCORE})</span>
               <span className="font-display font-bold text-2xl text-ink">
-                {latestStress.score} / 40
+                {latestStress.score} / {ST20_MAX_SCORE}
               </span>
-              <span className="text-[11px] text-ink-muted block">{activeTierMeta.thaiLabel}</span>
+              <span className="text-[11px] text-ink-muted block">{activeSt20Level.shortLabel}</span>
             </div>
           </div>
 
-          <p className="text-sm sm:text-base text-ink leading-relaxed">{activeTierMeta.summary}</p>
+          {/* Official ST-20 Department of Mental Health Analysis Box */}
+          <div className={`rounded-2xl p-4 sm:p-5 border space-y-2.5 ${activeSt20Level.cardClass}`}>
+            <h4 className="font-display font-bold text-sm sm:text-base">
+              📋 ผลการประเมินและวิเคราะห์ความเครียด (เกณฑ์กรมสุขภาพจิต ST-20 • {activeSt20Level.scoreRangeText})
+            </h4>
+            <p className="text-xs sm:text-sm leading-relaxed">{activeSt20Level.interpretation}</p>
+            <div className="pt-1 border-t border-current/15 space-y-1">
+              <p className="text-xs sm:text-sm leading-relaxed">
+                <strong>💡 แนวทางการดูแลและคลายเครียด:</strong> {activeSt20Level.selfCareAdvice}
+              </p>
+              <p className="text-xs sm:text-sm leading-relaxed">
+                <strong>🏥 การรับบริการคลายเครียด:</strong> {activeSt20Level.serviceGuidance}
+              </p>
+            </div>
+          </div>
 
           {/* 3-tier pathway steps */}
           <div className={`rounded-2xl p-4 border border-slate-200/80 space-y-1.5 ${activeTierMeta.surfaceBg}`}>
@@ -545,9 +579,9 @@ export function AssessmentView({
                     ก่อนกิจกรรม (Before / Pre-test)
                   </span>
                   <p className="font-display font-bold text-xl text-ink mt-1">
-                    {state.stressPre.score} / 40{' '}
+                    {state.stressPre.score} / {ST20_MAX_SCORE}{' '}
                     <span className="text-xs font-normal text-ink-muted">
-                      ({STRESS_TIER_META[state.stressPre.tier].thaiLabel})
+                      ({classifySt20Level(state.stressPre.score, state.stressPre.safety).shortLabel})
                     </span>
                   </p>
                   <p className="text-[11px] text-ink-muted mt-0.5">{state.stressPre.dateText}</p>
@@ -560,9 +594,9 @@ export function AssessmentView({
                   {state.stressPost ? (
                     <>
                       <p className="font-display font-bold text-xl text-ink mt-1">
-                        {state.stressPost.score} / 40{' '}
+                        {state.stressPost.score} / {ST20_MAX_SCORE}{' '}
                         <span className="text-xs font-normal text-ink-muted">
-                          ({STRESS_TIER_META[state.stressPost.tier].thaiLabel})
+                          ({classifySt20Level(state.stressPost.score, state.stressPost.safety).shortLabel})
                         </span>
                       </p>
                       <p className="text-[11px] text-ink-muted mt-0.5">{state.stressPost.dateText}</p>
@@ -638,13 +672,17 @@ export function AssessmentView({
             </button>
           </div>
 
-          {(activeTierMeta.requiresClinicalSafetyNotice || followUpEval?.needsProfessionalSupport) && (
+          {(activeSt20Level.needsHotlineOrClinic ||
+            activeTierMeta.requiresClinicalSafetyNotice ||
+            followUpEval?.needsProfessionalSupport) && (
             <div className="rounded-3xl bg-rose-50 border-2 border-rose-400 p-5 sm:p-6 space-y-4">
               <div className="flex items-start gap-3">
                 <span className="text-3xl shrink-0">🆘</span>
                 <div className="min-w-0">
                   <h4 className="font-display font-bold text-base sm:text-lg text-rose-900">
-                    การดูแลระดับสูงและสัญญาณความเสี่ยง: ติดต่อผู้เชี่ยวชาญ / หน่วยให้คำปรึกษาของสถาบันทันที
+                    {activeSt20Level.mustConsultUrgently || followUpEval?.needsProfessionalSupport
+                      ? 'ระดับความเครียดมาก (30–60 คะแนน) หรือมีสัญญาณเสี่ยง: ต้องติดต่อ Hotline 1323 / คลินิกคลายเครียด / ผู้เชี่ยวชาญทันที'
+                      : 'ระดับความเครียดปานกลาง (26–29 คะแนน): สามารถใช้บริการ Hotline 1323 และคลินิกคลายเครียดได้จากสถานบริการทั่วประเทศ'}
                   </h4>
                   <p className="text-xs sm:text-sm text-rose-950 mt-1 leading-relaxed">
                     <strong>ข้อกำหนดความปลอดภัย:</strong> แอปและเกมใน Mind Space ไม่ใช้ทดแทนการดูแลจากผู้เชี่ยวชาญ

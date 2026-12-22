@@ -25,16 +25,137 @@ export interface StressTierMeta {
   requiresClinicalSafetyNotice: boolean;
 }
 
-export const TPSS10_REVERSE_INDICES = new Set<number>([3, 4, 6, 7]);
+export const ST20_MAX_SCORE = 60;
+export const ST20_QUESTION_COUNT = 20;
 
-export function scoreTpss10(answers: number[]): number {
+export type St20LevelId = 'below_normal' | 'normal' | 'mild' | 'moderate' | 'severe';
+
+export interface St20LevelMeta {
+  id: St20LevelId;
+  mappedTier: StressTier;
+  scoreRangeText: string;
+  shortLabel: string;
+  officialLabel: string;
+  interpretation: string;
+  selfCareAdvice: string;
+  serviceGuidance: string;
+  needsHotlineOrClinic: boolean;
+  mustConsultUrgently: boolean;
+  badgeClass: string;
+  cardClass: string;
+}
+
+export const ST20_LEVEL_META: Record<St20LevelId, St20LevelMeta> = {
+  below_normal: {
+    id: 'below_normal',
+    mappedTier: 'normal',
+    scoreRangeText: '0–5 คะแนน',
+    shortLabel: 'ต่ำกว่าเกณฑ์ปกติ',
+    officialLabel: 'เครียดต่ำกว่าเกณฑ์ปกติ (ผู้ตอบอาจตอบไม่ตรงตามความเป็นจริง หรือเข้าใจคำถามคลาดเคลื่อน)',
+    interpretation:
+      'ท่านมีความเครียดอยู่ในระดับต่ำกว่าเกณฑ์ปกติ ความเครียดในระดับต่ำมากเช่นนี้ อาจมีความหมายว่า ท่านตอบไม่ตรงตามความเป็นจริง ท่านอาจเข้าใจคำถามคลาดเคลื่อนไป ท่านอาจเป็นคนที่ขาดแรงจูงใจ มีความเฉื่อยชา หรือชีวิตประจำวันซ้ำซากจำเจ น่าเบื่อ ปราศจากความตื่นเต้น',
+    selfCareAdvice:
+      'ลองทบทวนคำตอบอีกครั้งตามอาการจริงในระยะเวลา 2 เดือนที่ผ่านมา และหากรู้สึกเฉื่อยชาหรือขาดแรงจูงใจ แนะนำลองทำกิจกรรมสร้างพลังใจและชาเลนจ์ 21 วันเพื่อเติมความสดชื่นค่ะ',
+    serviceGuidance: 'อยู่ในเกณฑ์ไม่เครียด สามารถทำกิจกรรมเสริมภูมิคุ้มกันทางใจและสร้างแรงจูงใจด้วยตนเอง',
+    needsHotlineOrClinic: false,
+    mustConsultUrgently: false,
+    badgeClass: 'bg-sky-50 text-sky-800 border-sky-200',
+    cardClass: 'bg-sky-50/70 border-sky-200 text-sky-950',
+  },
+  normal: {
+    id: 'normal',
+    mappedTier: 'normal',
+    scoreRangeText: '6–17 คะแนน',
+    shortLabel: 'ปกติ / ไม่เครียด',
+    officialLabel: 'ปกติ / ไม่เครียด',
+    interpretation:
+      'ท่านมีความเครียดอยู่ในเกณฑ์ปกติ สามารถจัดการกับความเครียดที่เกิดขึ้นในชีวิตประจำวันและสามารถปรับตัวกับสถานการณ์ต่างๆ ได้อย่างเหมาะสม รู้สึกพึงพอใจเกี่ยวกับตนเองและสิ่งแวดล้อมเป็นอย่างมาก ความเครียดในระดับนี้ถือว่ามีประโยชน์ในการดำเนินชีวิตประจำวัน เป็นแรงจูงใจที่นำไปสู่ความสำเร็จในชีวิตได้',
+    selfCareAdvice:
+      'รักษาสมดุลที่ดีนี้ต่อไปด้วยการเช็กอินอารมณ์ประจำวันและสะสมภารกิจเสริมภูมิคุ้มกันทางใจ (Prevention)',
+    serviceGuidance: 'อยู่ในเกณฑ์ปกติ สามารถดูแลและเสริมภูมิคุ้มกันทางใจด้วยตนเองต่อเนื่อง',
+    needsHotlineOrClinic: false,
+    mustConsultUrgently: false,
+    badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    cardClass: 'bg-emerald-50/70 border-emerald-200 text-emerald-950',
+  },
+  mild: {
+    id: 'mild',
+    mappedTier: 'moderate',
+    scoreRangeText: '18–25 คะแนน',
+    shortLabel: 'เครียดสูงกว่าปกติเล็กน้อย',
+    officialLabel: 'เครียดสูงกว่าปกติเล็กน้อย',
+    interpretation:
+      'ท่านมีความเครียดอยู่ในระดับสูงกว่าปกติเล็กน้อย ซึ่งถือว่าเป็นความเครียดที่พบได้ในชีวิตประจำวัน อาจไม่รู้ตัวว่ามีความเครียดหรืออาจรู้สึกได้จากการเปลี่ยนแปลงของร่างกาย อารมณ์ ความรู้สึก และพฤติกรรมบ้างเล็กน้อย แต่ไม่ชัดเจนและยังพอทนได้ อาจต้องใช้เวลาในการปรับตัวแต่ในที่สุดท่านก็สามารถจัดการกับความเครียดได้ และความเครียดระดับนี้ไม่เป็นผลเสียต่อการดำเนินชีวิต',
+    selfCareAdvice:
+      'สามารถผ่อนคลายความเครียดด้วยการทำกิจกรรมที่เพิ่มพลัง เช่น ออกกำลังกาย เล่นกีฬา ทำสิ่งที่สนุกสนานเพลิดเพลิน เช่น ดูหนัง ฟังเพลง อ่านหนังสือ ทำงานอดิเรก ฝึกผ่อนคลายความเครียด พูดคุยกับผู้ที่ไว้วางใจ พิจารณาและลงมือแก้ไขปัญหาตามลำดับความสำคัญอย่างรอบคอบและมีสติ',
+    serviceGuidance: 'ระดับความเครียด 18–25 สูงกว่าปกติเล็กน้อย ท่านสามารถผ่อนคลายความเครียดด้วยตนเองตามคำแนะนำ',
+    needsHotlineOrClinic: false,
+    mustConsultUrgently: false,
+    badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+    cardClass: 'bg-amber-50/70 border-amber-200 text-amber-950',
+  },
+  moderate: {
+    id: 'moderate',
+    mappedTier: 'moderate',
+    scoreRangeText: '26–29 คะแนน',
+    shortLabel: 'เครียดปานกลาง',
+    officialLabel: 'เครียดปานกลาง (สูงกว่าปกติปานกลาง)',
+    interpretation:
+      'ท่านมีความเครียดอยู่ในระดับสูงกว่าปกติปานกลาง ขณะนี้ท่านเริ่มมีความตึงเครียดในระดับค่อนข้างสูงและได้รับความเดือดร้อนเป็นอย่างมากจากปัญหาทางอารมณ์ที่เกิดจากปัญหาความขัดแย้ง และวิกฤตการณ์ในชีวิต เป็นสัญญาณเตือนขั้นต้นว่าท่านกำลังเผชิญกับภาวะวิกฤตและความขัดแย้ง ซึ่งท่านจัดการแก้ไขด้วยความลำบาก ลักษณะดังกล่าวจะเพิ่มความรุนแรงซึ่งมีผลกระทบต่อการทำงาน จำเป็นต้องหาวิธีแก้ไขข้อขัดแย้งต่างๆ ให้ลดน้อยลงหรือหมดไปด้วยวิธีการอย่างใดอย่างหนึ่ง',
+    selfCareAdvice:
+      'สิ่งแรกที่ต้องรีบจัดการคือ มีวิธีคลายเครียดที่ดีและสม่ำเสมอทุกวัน วันละ 1–2 ครั้ง ครั้งละ 10 นาที โดยนั่งในท่าที่สบาย หายใจลึกๆ ให้หน้าท้องขยาย หายใจออกช้าๆ นับ 1–10 ไปด้วย หรือใช้วิธีนั่งสมาธิ/สวดมนต์ ค้นหาสาเหตุของปัญหา หาวิธีแก้ไขหลายๆ วิธี พิจารณาผลดีผลเสีย และวางแผนแก้ไขเป็นลำดับขั้นตอน หากไม่สามารถจัดการด้วยตนเองได้ควรปรึกษาผู้ให้การปรึกษาปัญหาสุขภาพจิตตามหน่วยงานต่างๆ',
+    serviceGuidance:
+      'ระดับความเครียด 26–29 สูงกว่าปกติปานกลาง ท่านสามารถใช้บริการปรึกษาปัญหาสุขภาพจิตทางโทรศัพท์ Hotline (1323) และคลินิกคลายเครียดได้จากสถานบริการทั่วประเทศ',
+    needsHotlineOrClinic: true,
+    mustConsultUrgently: false,
+    badgeClass: 'bg-orange-50 text-orange-800 border-orange-300',
+    cardClass: 'bg-orange-50/80 border-orange-300 text-orange-950',
+  },
+  severe: {
+    id: 'severe',
+    mappedTier: 'high',
+    scoreRangeText: '30–60 คะแนน',
+    shortLabel: 'เครียดมาก',
+    officialLabel: 'เครียดมาก (สูงกว่าปกติมาก)',
+    interpretation:
+      'ท่านมีความเครียดอยู่ในระดับสูงกว่าปกติมาก กำลังตกอยู่ในภาวะตึงเครียดหรือกำลังเผชิญกับวิกฤตการณ์ในชีวิตอย่างรุนแรง ซึ่งส่งผลต่อสุขภาพกายและสุขภาพจิตอย่างชัดเจน ทำให้ชีวิตไม่มีความสุข ความคิดฟุ้งซ่าน ตัดสินใจผิดพลาด ขาดความยับยั้งชั่งใจ ความเครียดในระดับนี้ถือว่ามีความรุนแรงมาก หากปล่อยไว้โดยไม่ดำเนินการแก้ไขอย่างเหมาะสมและถูกวิธี อาจนำไปสู่ความเจ็บป่วยทางจิตที่รุนแรง ซึ่งส่งผลเสียต่อตนเองและบุคคลใกล้ชิดต่อไปได้',
+    selfCareAdvice:
+      'ในระดับนี้ท่านต้องไปปรึกษาหรือใช้บริการปรึกษาปัญหาสุขภาพจิตทางโทรศัพท์ (Hotline 1323) หน่วยให้คำปรึกษาของสถาบัน อาจารย์ที่ปรึกษา หรือคลินิกคลายเครียดจากสถานบริการทั่วประเทศ ซึ่งจะช่วยให้ท่านมองเห็นปัญหาและแนวทางแก้ไขที่ชัดเจนและเหมาะสมต่อไป',
+    serviceGuidance:
+      'ระดับความเครียด 30 คะแนนขึ้นไป (สูงกว่าปกติมาก) ท่านต้องใช้บริการปรึกษาปัญหาสุขภาพจิต Hotline (1323) และคลินิกคลายเครียดจากสถานบริการทั่วประเทศ',
+    needsHotlineOrClinic: true,
+    mustConsultUrgently: true,
+    badgeClass: 'bg-rose-50 text-rose-800 border-rose-300',
+    cardClass: 'bg-rose-50/85 border-rose-300 text-rose-950',
+  },
+};
+
+export const ST20_LEVEL_LIST: St20LevelMeta[] = [
+  ST20_LEVEL_META.below_normal,
+  ST20_LEVEL_META.normal,
+  ST20_LEVEL_META.mild,
+  ST20_LEVEL_META.moderate,
+  ST20_LEVEL_META.severe,
+];
+
+export function scoreSt20(answers: number[]): number {
   let total = 0;
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < ST20_QUESTION_COUNT; i++) {
     const raw = Number(answers[i] ?? 0);
-    const clamped = Number.isFinite(raw) ? Math.min(4, Math.max(0, Math.round(raw))) : 0;
-    total += TPSS10_REVERSE_INDICES.has(i) ? 4 - clamped : clamped;
+    const clamped = Number.isFinite(raw) ? Math.min(3, Math.max(0, Math.round(raw))) : 0;
+    total += clamped;
   }
   return total;
+}
+
+export function classifySt20Level(score: number, safety = 0): St20LevelMeta {
+  const cleanScore = Number.isFinite(score) ? Math.min(ST20_MAX_SCORE, Math.max(0, score)) : 0;
+  const cleanSafety = Number.isFinite(safety) ? safety : 0;
+  if (cleanSafety >= 1 || cleanScore >= 30) return ST20_LEVEL_META.severe;
+  if (cleanScore >= 26) return ST20_LEVEL_META.moderate;
+  if (cleanScore >= 18) return ST20_LEVEL_META.mild;
+  if (cleanScore >= 6) return ST20_LEVEL_META.normal;
+  return ST20_LEVEL_META.below_normal;
 }
 
 export const STRESS_TIER_META: Record<StressTier, StressTierMeta> = {
@@ -42,10 +163,10 @@ export const STRESS_TIER_META: Record<StressTier, StressTierMeta> = {
     tier: 'normal',
     thaiLabel: 'ระดับปกติ',
     badgeText: 'ระดับปกติ (Prevention Path)',
-    scoreRangeText: '0–13 คะแนน และไม่มีข้อคัดกรองความปลอดภัย',
+    scoreRangeText: '0–17 คะแนน (ต่ำกว่าเกณฑ์ปกติ 0–5 / ปกติ 6–17) และไม่มีข้อคัดกรองความปลอดภัย',
     careRole: 'การป้องกันความเครียดและเสริมภูมิคุ้มกันทางใจ (Prevention)',
     summary:
-      'สุขภาพใจของคุณอยู่ในเกณฑ์สมดุลดีมาก เหมาะสำหรับกิจกรรมเชิงป้องกันเพื่อเสริมความยืดหยุ่นทางจิตใจ (Resilience) และสะสมนิสัยดูแลใจต่อเนื่อง 21 วัน',
+      'ความเครียดของคุณอยู่ในเกณฑ์ปกติ สามารถจัดการกับความเครียดและปรับตัวในชีวิตประจำวันได้อย่างเหมาะสม เหมาะสำหรับกิจกรรมเชิงป้องกันเพื่อเสริมความยืดหยุ่นทางจิตใจ (Resilience) และสะสมนิสัยดูแลใจต่อเนื่อง 21 วัน',
     pathwayTitle: 'เส้นทางแนะนำ: เสริมเกราะป้องกันใจและพัฒนาตนเอง',
     pathwaySteps: [
       '1. ฝึกสังเกตสัญญาณใจและจัดการปัญหาเชิงรุก (Mind Quest เกมที่ 1, 3, 4)',
@@ -60,17 +181,17 @@ export const STRESS_TIER_META: Record<StressTier, StressTierMeta> = {
   },
   moderate: {
     tier: 'moderate',
-    thaiLabel: 'ระดับปานกลาง',
-    badgeText: 'ระดับปานกลาง (Balance & Early Relief)',
-    scoreRangeText: '14–26 คะแนน และไม่มีข้อคัดกรองความปลอดภัย',
-    careRole: 'การป้องกันควบคู่การเยียวยาความเครียดเบื้องต้น (Prevention & Early Relief)',
+    thaiLabel: 'ระดับสูงกว่าปกติเล็กน้อย–ปานกลาง',
+    badgeText: 'ระดับสูงกว่าปกติเล็กน้อย–ปานกลาง (Balance & Relief)',
+    scoreRangeText: '18–29 คะแนน (สูงกว่าปกติเล็กน้อย 18–25 / ปานกลาง 26–29) และไม่มีข้อคัดกรองความปลอดภัย',
+    careRole: 'การผ่อนคลายความเครียดสม่ำเสมอทุกวัน และขอคำปรึกษาหากอยู่ในช่วง 26–29 คะแนน',
     summary:
-      'เริ่มมีความตึงเครียดสะสมจากการเรียน การสอบ หรือการขึ้นวอร์ด ซึ่งเป็นภาวะที่จัดการได้ด้วยกิจกรรมลดความตื่นตัวทางกายและปรับมุมมองความคิด',
+      'เริ่มมีความเครียดสูงกว่าปกติ (18–25 คะแนน ผ่อนคลายด้วยตนเองตามคำแนะนำ / 26–29 คะแนน ควรคลายเครียดวันละ 1–2 ครั้ง ครั้งละ 10 นาที และสามารถใช้บริการ Hotline 1323 หรือคลินิกคลายเครียดได้)',
     pathwayTitle: 'เส้นทางแนะนำ: ลดความตึงเครียดเฉพาะหน้า + ปรับสมดุลความคิด',
     pathwaySteps: [
-      '1. เริ่มด้วยกิจกรรมลดความตึงตัวทันที: ฝึกหายใจ พุท-โธ (เกม 2) และคลายล็อกกล้ามเนื้อ (เกม 5)',
+      '1. เริ่มด้วยกิจกรรมลดความตึงตัวสม่ำเสมอทุกวัน: ฝึกหายใจ พุท-โธ (เกม 2) และคลายล็อกกล้ามเนื้อ (เกม 5)',
       '2. ระบายความตึงเครียดเบา ๆ ด้วยเกมแตะฟองสบู่ หรือเขียนระบายในมุมฮีลใจ',
-      '3. ปรับมุมมองสถานการณ์บนวอร์ดด้วยเกมเลือกทางรอด (เกม 3) แล้วกลับมาทำ Post-test เพื่อติดตามผล',
+      '3. ปรับมุมมองและวางแผนแก้ปัญหาด้วยเกมเลือกทางรอด (เกม 3) และหากคะแนน 26–29 สามารถปรึกษา Hotline 1323 หรือคลินิกคลายเครียดได้ค่ะ',
     ],
     cardBorder: 'border-amber-300',
     badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
@@ -80,17 +201,17 @@ export const STRESS_TIER_META: Record<StressTier, StressTierMeta> = {
   },
   high: {
     tier: 'high',
-    thaiLabel: 'ระดับสูง',
-    badgeText: 'ระดับสูง (Gentle Relief & Professional Support)',
-    scoreRangeText: '27–40 คะแนน หรือมีข้อคัดกรองความปลอดภัย ≥ 1',
-    careRole: 'การปลอบประโลมเบื้องต้นและส่งต่อผู้เชี่ยวชาญอย่างปลอดภัย (ไม่ใช้เกมแทนการดูแล)',
+    thaiLabel: 'ระดับเครียดมาก (สูงกว่าปกติมาก)',
+    badgeText: 'ระดับเครียดมาก (Gentle Relief & Professional Support)',
+    scoreRangeText: '30–60 คะแนน (เครียดมาก) หรือมีข้อคัดกรองความปลอดภัย ≥ 1',
+    careRole: 'การปลอบประโลมเบื้องต้นและส่งต่อ Hotline 1323 / คลินิกคลายเครียด / ผู้เชี่ยวชาญอย่างปลอดภัย',
     summary:
-      'คุณกำลังเผชิญความเครียดระดับสูงหรือมีสัญญาณความเสี่ยงที่ควรได้รับการรับฟังและดูแลอย่างใกล้ชิด แนะนำให้พักจากกิจกรรมที่กดดัน ทำเฉพาะกิจกรรมสงบใจเบา ๆ และติดต่อผู้เชี่ยวชาญหรืออาจารย์ที่ปรึกษาทันที',
-    pathwayTitle: 'เส้นทางแนะนำ: พักใจอย่างปลอดภัย + เชื่อมต่อหน่วยให้คำปรึกษา',
+      'คุณมีความเครียดอยู่ในระดับสูงกว่าปกติมาก (30 คะแนนขึ้นไป) หรือมีสัญญาณความเสี่ยง ซึ่งส่งผลต่อสุขภาพกายและใจชัดเจน ต้องไปปรึกษาหรือใช้บริการปรึกษาปัญหาสุขภาพจิตทางโทรศัพท์ Hotline 1323 คลินิกคลายเครียด หน่วยให้คำปรึกษาของสถาบัน หรืออาจารย์ที่ปรึกษาทันที',
+    pathwayTitle: 'เส้นทางแนะนำ: พักใจอย่างปลอดภัย + ใช้บริการ Hotline 1323 / หน่วยให้คำปรึกษา',
     pathwaySteps: [
-      '1. แนะนำติดต่อหน่วยให้คำปรึกษาของสถาบัน (BCNB) อาจารย์ที่ปรึกษา หรือสายด่วน 1323 ทันที',
+      '1. ต้องติดต่อหน่วยให้คำปรึกษาของสถาบัน (BCNB) อาจารย์ที่ปรึกษา สายด่วน Hotline 1323 หรือคลินิกคลายเครียดจากสถานบริการทั่วประเทศทันที',
       '2. หากต้องการพักใจระหว่างรอคุย: เลือกเฉพาะกิจกรรมที่อ่อนโยนและไม่เร่งเวลา (ฝึกหายใจ พุท-โธ, เสียงฝนผ่อนคลาย, เขียนระบายปลอดภัย)',
-      '3. หลีกเลี่ยงการฝืนทำภารกิจที่มีแรงกดดันเวลา และประเมิน Post-test / ติดตามผลกับอาจารย์ผู้ดูแล',
+      '3. หลีกเลี่ยงการฝืนทำภารกิจที่มีแรงกดดันเวลา และติดตามผลร่วมกับผู้เชี่ยวชาญหรืออาจารย์ผู้ดูแล',
     ],
     cardBorder: 'border-rose-400',
     badgeClass: 'bg-rose-50 text-rose-800 border-rose-200',
@@ -269,8 +390,8 @@ export interface PersonalizedRecommendation {
 export function classifyStressTier(score: number, safety: number): StressTier {
   const cleanScore = Number.isFinite(score) ? score : 0;
   const cleanSafety = Number.isFinite(safety) ? safety : 0;
-  if (cleanSafety >= 1 || cleanScore >= 27) return 'high';
-  if (cleanScore >= 14) return 'moderate';
+  if (cleanSafety >= 1 || cleanScore >= 30) return 'high';
+  if (cleanScore >= 18) return 'moderate';
   return 'normal';
 }
 
@@ -449,11 +570,11 @@ export function evaluatePrePostFollowUp(
   post: StressTestRecord
 ): FollowUpEvaluation {
   const scoreDiff = post.score - pre.score;
-  const preTierLabel = STRESS_TIER_META[pre.tier].thaiLabel;
-  const postTierLabel = STRESS_TIER_META[post.tier].thaiLabel;
+  const preLevelLabel = classifySt20Level(pre.score, pre.safety).shortLabel;
+  const postLevelLabel = classifySt20Level(post.score, post.safety).shortLabel;
 
   // High risk or worsened triggers institutional follow-up referral
-  if (post.safety >= 1 || post.tier === 'high') {
+  if (post.safety >= 1 || post.tier === 'high' || post.score >= 30) {
     return {
       outcome: 'high_risk',
       preScore: pre.score,
@@ -461,14 +582,14 @@ export function evaluatePrePostFollowUp(
       scoreDiff,
       preTier: pre.tier,
       postTier: post.tier,
-      headline: '⚠️ พบระดับความเครียดสูงหรือสัญญาณเสี่ยง • แนะนำพบผู้เชี่ยวชาญ',
-      summary: `คะแนน Pre-test ${pre.score}/40 (${preTierLabel}) → Post-test ${post.score}/40 (${postTierLabel}) ${scoreDiff < 0 ? `(ลดลง ${Math.abs(scoreDiff)} คะแนน แต่ยังอยู่ในเกณฑ์สูง)` : scoreDiff > 0 ? `(เพิ่มขึ้น +${scoreDiff} คะแนน)` : '(คงที่ในระดับสูง)'}`,
-      nextStepTitle: 'ระบบติดตามผล: ส่งต่อผู้เชี่ยวชาญและหน่วยให้คำปรึกษาของสถาบัน',
+      headline: '⚠️ พบระดับความเครียดมาก (30–60 คะแนน) หรือสัญญาณเสี่ยง • ต้องพบผู้เชี่ยวชาญ',
+      summary: `คะแนน ST-20 Pre-test ${pre.score}/60 (${preLevelLabel}) → Post-test ${post.score}/60 (${postLevelLabel}) ${scoreDiff < 0 ? `(ลดลง ${Math.abs(scoreDiff)} คะแนน แต่ยังอยู่ในเกณฑ์เครียดมาก)` : scoreDiff > 0 ? `(เพิ่มขึ้น +${scoreDiff} คะแนน)` : '(คงที่ในระดับเครียดมาก)'}`,
+      nextStepTitle: 'ระบบติดตามผล: ส่งต่อผู้เชี่ยวชาญ Hotline 1323 และคลินิกคลายเครียด',
       nextStepDesc:
-        'ความเครียดยังคงอยู่ในระดับสูง หรือมีข้อคัดกรองความปลอดภัย กรุณาติดต่อหน่วยให้คำปรึกษาของวิทยาลัยพยาบาลบรมราชชนนี กรุงเทพ อาจารย์ที่ปรึกษา หรือสายด่วน 1323 ทันที โดยไม่ใช้เกมทดแทนการดูแลจากผู้เชี่ยวชาญค่ะ',
+        'ความเครียดอยู่ในระดับสูงกว่าปกติมาก (30 คะแนนขึ้นไป) หรือมีข้อคัดกรองความปลอดภัย กรุณาติดต่อหน่วยให้คำปรึกษาของวิทยาลัยพยาบาลบรมราชชนนี กรุงเทพ อาจารย์ที่ปรึกษา สายด่วน Hotline 1323 หรือคลินิกคลายเครียดจากสถานบริการทั่วประเทศทันที โดยไม่ใช้เกมทดแทนการดูแลจากผู้เชี่ยวชาญค่ะ',
       needsProfessionalSupport: true,
       recommendedView: 'assessment',
-      recommendedActionLabel: '📞 เปิดช่องทางติดต่ออาจารย์ที่ปรึกษา / 1323',
+      recommendedActionLabel: '📞 เปิดช่องทางติดต่ออาจารย์ที่ปรึกษา / Hotline 1323',
     };
   }
 
@@ -481,10 +602,10 @@ export function evaluatePrePostFollowUp(
       preTier: pre.tier,
       postTier: post.tier,
       headline: '🔔 ความเครียดหลังทำกิจกรรมเพิ่มขึ้น (+' + scoreDiff + ' คะแนน)',
-      summary: `คะแนน Pre-test ${pre.score}/40 (${preTierLabel}) → Post-test ${post.score}/40 (${postTierLabel}) พบว่าความตึงเครียดเพิ่มขึ้นหลังทำกิจกรรม`,
+      summary: `คะแนน ST-20 Pre-test ${pre.score}/60 (${preLevelLabel}) → Post-test ${post.score}/60 (${postLevelLabel}) พบว่าความตึงเครียดเพิ่มขึ้นหลังทำกิจกรรม`,
       nextStepTitle: 'ระบบติดตามผล: หยุดพักจากกิจกรรมที่มีแรงกดดันและขอรับคำปรึกษา',
       nextStepDesc:
-        'หากทำกิจกรรมแล้วความเครียดยังเพิ่มขึ้น แสดงว่าปัญหาหรือความเหนื่อยล้าต้องการการรับฟังจากผู้เชี่ยวชาญหรืออาจารย์ที่ปรึกษา แนะนำให้ติดต่อหน่วยให้คำปรึกษาของสถาบันเพื่อดูแลอย่างเหมาะสมโดยไม่ใช้เกมแทนการดูแลค่ะ',
+        'หากทำกิจกรรมแล้วความเครียดยังเพิ่มขึ้น แสดงว่าปัญหาหรือความเหนื่อยล้าต้องการการรับฟังจากผู้เชี่ยวชาญหรืออาจารย์ที่ปรึกษา แนะนำให้ติดต่อหน่วยให้คำปรึกษาของสถาบัน สายด่วน Hotline 1323 หรือคลินิกคลายเครียดเพื่อดูแลอย่างเหมาะสมค่ะ',
       needsProfessionalSupport: true,
       recommendedView: 'assessment',
       recommendedActionLabel: '📩 ส่งคำขอปรึกษาอาจารย์ที่ปรึกษา / สายด่วน 1323',
@@ -501,12 +622,14 @@ export function evaluatePrePostFollowUp(
       preTier: pre.tier,
       postTier: post.tier,
       headline: `📉 ความเครียดลดลงชัดเจน (-${improvedPoints} คะแนน) • ดีขึ้น!`,
-      summary: `คะแนน Pre-test ${pre.score}/40 (${preTierLabel}) → Post-test ${post.score}/40 (${postTierLabel}) แสดงให้เห็นว่ากิจกรรมช่วยผ่อนคลายได้จริง`,
+      summary: `คะแนน ST-20 Pre-test ${pre.score}/60 (${preLevelLabel}) → Post-test ${post.score}/60 (${postLevelLabel}) แสดงให้เห็นว่ากิจกรรมช่วยผ่อนคลายได้จริง`,
       nextStepTitle: 'ระบบติดตามผล: แนะนำกิจกรรมรักษาสมดุลต่อเนื่อง',
       nextStepDesc:
         post.tier === 'normal'
-          ? 'ระดับความเครียดลดลงมาอยู่ในระดับปกติแล้ว แนะนำทำภารกิจ Mind Quest ชาเลนจ์ 21 วัน และเช็กอินอารมณ์สม่ำเสมอเพื่อป้องกันความเครียดในระยะยาว'
-          : 'ความเครียดลดลงแล้ว แนะนำฝึกหายใจ พุท-โธ หรือเปิดมุมฮีลใจต่อเนื่องอีก 1–2 วันแล้วประเมินซ้ำอีกครั้งค่ะ',
+          ? 'ระดับความเครียดลดลงมาอยู่ในเกณฑ์ปกติแล้ว แนะนำทำภารกิจ Mind Quest ชาเลนจ์ 21 วัน และเช็กอินอารมณ์สม่ำเสมอเพื่อป้องกันความเครียดในระยะยาว'
+          : post.score >= 26
+            ? 'ความเครียดลดลงแล้วแต่ยังอยู่ในช่วงเครียดปานกลาง (26–29 คะแนน) แนะนำฝึกคลายเครียดทุกวัน วันละ 1–2 ครั้ง ครั้งละ 10 นาที และสามารถปรึกษา Hotline 1323 หรือคลินิกคลายเครียดเพิ่มเติมได้ค่ะ'
+            : 'ความเครียดลดลงแล้ว แนะนำฝึกหายใจ พุท-โธ หรือเปิดมุมฮีลใจต่อเนื่องอีก 1–2 วันแล้วประเมินซ้ำอีกครั้งค่ะ',
       needsProfessionalSupport: false,
       recommendedView: post.tier === 'normal' ? 'mindquest' : 'healing',
       recommendedActionLabel:
@@ -522,16 +645,20 @@ export function evaluatePrePostFollowUp(
     scoreDiff: 0,
     preTier: pre.tier,
     postTier: post.tier,
-    headline: `➖ ระดับความเครียดคงที่ (${post.score}/40 คะแนน • ${postTierLabel})`,
-    summary: `คะแนน Pre-test ${pre.score}/40 (${preTierLabel}) → Post-test ${post.score}/40 (${postTierLabel}) ยังคงอยู่ในระดับเดิม`,
+    headline: `➖ ระดับความเครียดคงที่ (${post.score}/60 คะแนน • ${postLevelLabel})`,
+    summary: `คะแนน ST-20 Pre-test ${pre.score}/60 (${preLevelLabel}) → Post-test ${post.score}/60 (${postLevelLabel}) ยังคงอยู่ในระดับเดิม`,
     nextStepTitle:
       post.tier === 'normal'
         ? 'ระบบติดตามผล: รักษาสมดุลด้วยกิจกรรมป้องกันความเครียด'
-        : 'ระบบติดตามผล: ลองปรับกิจกรรมที่ตรงกับร่างกายและจิตใจมากขึ้น',
+        : post.score >= 26
+          ? 'ระบบติดตามผล: คลายเครียดสม่ำเสมอทุกวัน และพิจารณาปรึกษา Hotline 1323'
+          : 'ระบบติดตามผล: ลองปรับกิจกรรมที่ตรงกับร่างกายและจิตใจมากขึ้น',
     nextStepDesc:
       post.tier === 'normal'
         ? 'คุณมีสมดุลที่ดีอยู่แล้ว สามารถเลือกเกมฝึกสมาธิ Mind Quest หรือชาเลนจ์ 21 วันเพื่อคงความแข็งแรงทางใจต่อไปได้ค่ะ'
-        : 'ความเครียดระดับปานกลางยังทรงตัว แนะนำเปลี่ยนมาลองคลายล็อกกล้ามเนื้อ (เกม 5) หรือฟังเพลงช่วยการนอนหลับ และหากยังเครียดต่อเนื่อง 3–5 วันควรปรึกษาอาจารย์ที่ปรึกษาค่ะ',
+        : post.score >= 26
+          ? 'ความเครียดอยู่ในช่วงเครียดปานกลาง (26–29 คะแนน) ควรคลายเครียดทุกวัน วันละ 1–2 ครั้ง ครั้งละ 10 นาที และสามารถใช้บริการ Hotline 1323 หรือคลินิกคลายเครียดได้ค่ะ'
+          : 'ความเครียดสูงกว่าปกติเล็กน้อยยังทรงตัว แนะนำเปลี่ยนมาลองคลายล็อกกล้ามเนื้อ (เกม 5) หรือฟังเพลงช่วยการนอนหลับ และหากยังเครียดต่อเนื่อง 3–5 วันควรปรึกษาอาจารย์ที่ปรึกษาค่ะ',
     needsProfessionalSupport: false,
     recommendedView: post.tier === 'normal' ? 'mindquest' : 'healing',
     recommendedActionLabel:

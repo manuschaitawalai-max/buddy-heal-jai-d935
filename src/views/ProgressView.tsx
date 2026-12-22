@@ -10,14 +10,15 @@ import {
   isDefaultPlaceholderName,
 } from '../utils/helpers';
 import {
+  classifySt20Level,
   classifyStressTier,
   computeEngagementSummary,
   evaluatePrePostFollowUp,
   getPersonalizedPlan,
   MIND_QUEST_GAMES_META,
   RELAXING_GAMES_META,
-  scoreTpss10,
-  STRESS_TIER_META,
+  scoreSt20,
+  ST20_MAX_SCORE,
 } from '../utils/stressSegmentation';
 
 interface ProgressViewProps {
@@ -284,14 +285,17 @@ export function ProgressView({
   }, [drawMoodChart]);
 
   const runSelfDiagnostic = () => {
-    const tNormal0 = classifyStressTier(0, 0) === 'normal';
-    const tNormal13 = classifyStressTier(13, 0) === 'normal';
-    const tMod14 = classifyStressTier(14, 0) === 'moderate';
-    const tMod26 = classifyStressTier(26, 0) === 'moderate';
-    const tHigh27 = classifyStressTier(27, 0) === 'high';
+    const tNormal0 = classifyStressTier(0, 0) === 'normal' && classifySt20Level(5, 0).id === 'below_normal';
+    const tNormal17 = classifyStressTier(17, 0) === 'normal' && classifySt20Level(6, 0).id === 'normal';
+    const tMild25 = classifyStressTier(18, 0) === 'moderate' && classifySt20Level(25, 0).id === 'mild';
+    const tMod29 = classifyStressTier(29, 0) === 'moderate' && classifySt20Level(26, 0).id === 'moderate';
+    const tHigh30 = classifyStressTier(30, 0) === 'high' && classifySt20Level(30, 0).id === 'severe';
     const tHighSafety = classifyStressTier(5, 1) === 'high';
-    const tpssReverseOk = scoreTpss10([2, 2, 2, 2, 2, 2, 2, 2, 2, 2]) === 20 && scoreTpss10([0, 0, 0, 4, 4, 0, 4, 4, 0, 0]) === 0;
-    const segPassed = tNormal0 && tNormal13 && tMod14 && tMod26 && tHigh27 && tHighSafety && tpssReverseOk;
+    const st20ScoreOk =
+      scoreSt20(Array(20).fill(0)) === 0 &&
+      scoreSt20(Array(20).fill(1)) === 20 &&
+      scoreSt20(Array(20).fill(3)) === 60;
+    const segPassed = tNormal0 && tNormal17 && tMild25 && tMod29 && tHigh30 && tHighSafety && st20ScoreOk;
 
     const pNorm = getPersonalizedPlan('normal', []);
     const pMod = getPersonalizedPlan('moderate', ['quick_break']);
@@ -304,9 +308,9 @@ export function ProgressView({
 
     const samplePre = {
       phase: 'pre' as const,
-      score: 20,
+      score: 26,
       safety: 0,
-      answers: [2, 2, 2, 2, 2, 2, 2, 2, 2, 2],
+      answers: Array(20).fill(1),
       tier: 'moderate' as const,
       needs: [],
       timestamp: 1,
@@ -314,9 +318,9 @@ export function ProgressView({
     };
     const samplePostImproved = {
       phase: 'post' as const,
-      score: 8,
+      score: 12,
       safety: 0,
-      answers: [1, 1, 1, 3, 3, 1, 3, 3, 1, 1],
+      answers: Array(20).fill(0),
       tier: 'normal' as const,
       needs: [],
       timestamp: 2,
@@ -324,16 +328,16 @@ export function ProgressView({
     };
     const samplePostWorsened = {
       phase: 'post' as const,
-      score: 20,
+      score: 26,
       safety: 0,
-      answers: [2, 2, 2, 2, 2, 2, 2, 2, 2, 2],
+      answers: Array(20).fill(1),
       tier: 'moderate' as const,
       needs: [],
       timestamp: 2,
       dateText: '',
     };
-    const samplePreLow = { ...samplePre, score: 8, tier: 'normal' as const };
-    const samplePostRisk = { ...samplePostImproved, score: 6, safety: 1, tier: 'high' as const };
+    const samplePreLow = { ...samplePre, score: 12, tier: 'normal' as const };
+    const samplePostRisk = { ...samplePostImproved, score: 10, safety: 1, tier: 'high' as const };
 
     const fuImp = evaluatePrePostFollowUp(samplePre, samplePostImproved);
     const fuWor = evaluatePrePostFollowUp(samplePreLow, samplePostWorsened);
@@ -371,10 +375,10 @@ export function ProgressView({
     const results: SelfTestResult[] = [
       {
         id: 'seg',
-        label: '1. ระบบแบ่งกลุ่มความเครียด T-PSS-10 (3 ระดับ) & Safety Screening',
+        label: '1. ระบบประเมินความเครียด ST-20 (20 ข้อ, 0–60 คะแนน, 5 ระดับ) & Safety Screening',
         passed: segPassed,
         detail: segPassed
-          ? '0–13=ปกติ, 14–26=ปานกลาง, 27–40 หรือ safety>=1=สูง พร้อมกลับคะแนนข้อ 4,5,7,8 (PASS)'
+          ? '0–5 ต่ำกว่าปกติ, 6–17 ปกติ, 18–25 สูงกว่าปกติเล็กน้อย, 26–29 ปานกลาง, 30–60 เครียดมาก (PASS)'
           : 'พบข้อผิดพลาดในเงื่อนไขแบ่งระดับ',
       },
       {
@@ -616,7 +620,7 @@ export function ProgressView({
               ⚖️ เปรียบเทียบความเครียดก่อน–หลังทำกิจกรรม (Pre-test vs Post-test)
             </h3>
             <p className="text-xs text-ink-muted">
-              วัดผลการเปลี่ยนแปลงระดับความเครียด T-PSS-10 (0–40 คะแนน) พร้อมระบบติดตามผลและส่งต่อผู้เชี่ยวชาญอัตโนมัติ
+              วัดผลการเปลี่ยนแปลงระดับความเครียด ST-20 กรมสุขภาพจิต (0–60 คะแนน) พร้อมระบบติดตามผลและส่งต่อผู้เชี่ยวชาญอัตโนมัติ
             </p>
           </div>
           <button
@@ -636,9 +640,9 @@ export function ProgressView({
               </span>
               {state.stressPre && (
                 <span
-                  className={`text-[11px] font-display font-semibold px-2.5 py-0.5 rounded-full border ${STRESS_TIER_META[state.stressPre.tier].badgeClass}`}
+                  className={`text-[11px] font-display font-semibold px-2.5 py-0.5 rounded-full border ${classifySt20Level(state.stressPre.score, state.stressPre.safety).badgeClass}`}
                 >
-                  {STRESS_TIER_META[state.stressPre.tier].thaiLabel}
+                  {classifySt20Level(state.stressPre.score, state.stressPre.safety).shortLabel}
                 </span>
               )}
             </div>
@@ -646,14 +650,15 @@ export function ProgressView({
               <>
                 <div className="flex items-end justify-between">
                   <p className="text-2xl font-display font-bold text-ink">
-                    {state.stressPre.score} <span className="text-xs font-normal text-ink-muted">/ 40 คะแนน</span>
+                    {state.stressPre.score}{' '}
+                    <span className="text-xs font-normal text-ink-muted">/ {ST20_MAX_SCORE} คะแนน</span>
                   </p>
                   <span className="text-[11px] text-ink-muted">{state.stressPre.dateText}</span>
                 </div>
                 <div className="w-full h-3 rounded-full bg-white border border-amber-100 overflow-hidden">
                   <div
                     className="h-full bg-amber-400 transition-all"
-                    style={{ width: `${Math.min(100, Math.round((state.stressPre.score / 40) * 100))}%` }}
+                    style={{ width: `${Math.min(100, Math.round((state.stressPre.score / ST20_MAX_SCORE) * 100))}%` }}
                   />
                 </div>
               </>
@@ -671,9 +676,9 @@ export function ProgressView({
               </span>
               {state.stressPost && (
                 <span
-                  className={`text-[11px] font-display font-semibold px-2.5 py-0.5 rounded-full border ${STRESS_TIER_META[state.stressPost.tier].badgeClass}`}
+                  className={`text-[11px] font-display font-semibold px-2.5 py-0.5 rounded-full border ${classifySt20Level(state.stressPost.score, state.stressPost.safety).badgeClass}`}
                 >
-                  {STRESS_TIER_META[state.stressPost.tier].thaiLabel}
+                  {classifySt20Level(state.stressPost.score, state.stressPost.safety).shortLabel}
                 </span>
               )}
             </div>
@@ -681,7 +686,8 @@ export function ProgressView({
               <>
                 <div className="flex items-end justify-between">
                   <p className="text-2xl font-display font-bold text-ink">
-                    {state.stressPost.score} <span className="text-xs font-normal text-ink-muted">/ 40 คะแนน</span>
+                    {state.stressPost.score}{' '}
+                    <span className="text-xs font-normal text-ink-muted">/ {ST20_MAX_SCORE} คะแนน</span>
                   </p>
                   <span className="text-[11px] text-ink-muted">{state.stressPost.dateText}</span>
                 </div>
@@ -694,7 +700,7 @@ export function ProgressView({
                           ? 'bg-amber-400'
                           : 'bg-emerald-500'
                     }`}
-                    style={{ width: `${Math.min(100, Math.round((state.stressPost.score / 40) * 100))}%` }}
+                    style={{ width: `${Math.min(100, Math.round((state.stressPost.score / ST20_MAX_SCORE) * 100))}%` }}
                   />
                 </div>
               </>
@@ -755,14 +761,14 @@ export function ProgressView({
                 >
                   <div className="min-w-0">
                     <span className="font-display font-bold text-ink">
-                      {item.phase === 'pre' ? 'Pre-test' : 'Post-test'} • {item.score}/40 คะแนน
+                      {item.phase === 'pre' ? 'Pre-test' : 'Post-test'} • {item.score}/{ST20_MAX_SCORE} คะแนน
                     </span>
                     <p className="text-[11px] text-ink-muted truncate">{item.dateText}</p>
                   </div>
                   <span
-                    className={`text-[11px] font-display font-semibold px-2 py-0.5 rounded-full border shrink-0 ${STRESS_TIER_META[item.tier].badgeClass}`}
+                    className={`text-[11px] font-display font-semibold px-2 py-0.5 rounded-full border shrink-0 ${classifySt20Level(item.score, item.safety).badgeClass}`}
                   >
-                    {STRESS_TIER_META[item.tier].thaiLabel}
+                    {classifySt20Level(item.score, item.safety).shortLabel}
                   </span>
                 </div>
               ))}

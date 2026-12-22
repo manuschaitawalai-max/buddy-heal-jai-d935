@@ -902,7 +902,7 @@
         },
         "assessments": {
           "type": "object",
-          "description": "Pre/Post T-PSS-10 scores, tiers, safety, item-level answers, Assessment 2 Pre/Post, Assessment 3, and Research 5-item results."
+          "description": "Pre/Post ST-20 stress scores (0-60), tiers, safety, 20-item answers, Assessment 2 Pre/Post, Assessment 3, and Research 5-item results."
         },
         "moodSummary": {
           "type": "object",

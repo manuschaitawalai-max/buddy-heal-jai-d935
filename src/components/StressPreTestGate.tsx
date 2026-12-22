@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { STRESS_QUESTIONS, STRESS_SCALE_LABELS } from '../data/content';
 import type { ViewName } from '../types/app';
 import { DEFAULT_STUDENT_NAME, isDefaultPlaceholderName } from '../utils/helpers';
-import { scoreTpss10, USER_NEED_OPTIONS } from '../utils/stressSegmentation';
+import { scoreSt20, USER_NEED_OPTIONS } from '../utils/stressSegmentation';
 
 interface StressPreTestGateProps {
   activityTitle: string;
@@ -56,12 +56,14 @@ export function StressPreTestGate({
       list.push(val);
     }
     if (safetyQ === null) {
-      onToast('📋', 'กรุณาตอบข้อคัดกรองความปลอดภัย (ข้อ 11) ก่อนนะ');
+      onToast('📋', 'กรุณาตอบข้อคัดกรองความปลอดภัย (ข้อ 21) ก่อนนะ');
       return;
     }
-    const score = scoreTpss10(list);
+    const score = scoreSt20(list);
     onSavePreStress(score, safetyQ, list, selectedNeeds);
   };
+
+  const answeredCount = Object.keys(answers).length;
 
   return (
     <section className="animate-view space-y-5 w-full min-w-0">
@@ -80,8 +82,8 @@ export function StressPreTestGate({
             </h2>
             <p className="text-xs sm:text-sm text-ink-muted mt-1 leading-relaxed">
               {lockedMode
-                ? 'กรุณาทำแบบประเมินความเครียดประจำวัน (T-PSS-10) วันละ 1 ครั้งให้ครบก่อนเข้าสู่หน้าแรกของ Mind Space เพื่อประเมินระดับความเครียด (ปกติ · ปานกลาง · สูง) และจัดกิจกรรมดูแลใจที่เหมาะสมกับคุณวันนี้ค่ะ'
-                : 'เพื่อความปลอดภัยและให้ระบบแนะนำเกมหรือกิจกรรมที่เหมาะกับระดับความเครียดของคุณจริง ๆ (ระดับปกติ · ระดับปานกลาง · ระดับสูง) กรุณาทำแบบวัดความรู้สึกเครียด (T-PSS-10) ทั้ง 11 ข้อด้านล่างก่อนเริ่มกิจกรรมค่ะ'}
+                ? 'กรุณาทำแบบประเมินและวิเคราะห์ความเครียดด้วยตนเอง (ST-20 กรมสุขภาพจิต กระทรวงสาธารณสุข) วันละ 1 ครั้งให้ครบก่อนเข้าสู่หน้าแรกของ Mind Space เพื่อวิเคราะห์ระดับความเครียดตามเกณฑ์ 5 ระดับ (0–60 คะแนน) และจัดกิจกรรมดูแลใจที่เหมาะสมกับคุณวันนี้ค่ะ'
+                : 'เพื่อความปลอดภัยและให้ระบบแนะนำเกมหรือกิจกรรมที่เหมาะกับระดับความเครียดของคุณจริง ๆ กรุณาทำแบบประเมินและวิเคราะห์ความเครียดด้วยตนเอง (ST-20 กรมสุขภาพจิต) ทั้ง 20 ข้อ พร้อมข้อคัดกรองความปลอดภัยข้อที่ 21 ด้านล่างก่อนเริ่มกิจกรรมค่ะ'}
             </p>
           </div>
           {lockedMode ? (
@@ -160,10 +162,19 @@ export function StressPreTestGate({
             </div>
           </div>
 
-          {/* 10 T-PSS-10 Screening Questions */}
+          {/* 20 ST-20 Screening Questions */}
           <div className="space-y-3">
-            <p className="font-display font-bold text-sm text-ink">
-              ข. ประเมินความรู้สึกและความคิดของคุณในรอบ 1 เดือนที่ผ่านมา (แบบวัดความรู้สึกเครียด T-PSS-10 จำนวน 10 ข้อ)
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-display font-bold text-sm text-ink">
+                ข. แบบประเมินและวิเคราะห์ความเครียดด้วยตนเอง (ST-20 กรมสุขภาพจิต) จำนวน 20 ข้อ
+              </p>
+              <span className="text-xs font-display font-semibold px-2.5 py-1 rounded-full bg-sky-50 text-sky-800 border border-sky-200">
+                ตอบแล้ว {answeredCount} / {STRESS_QUESTIONS.length} ข้อ
+              </span>
+            </div>
+            <p className="text-xs sm:text-sm text-ink-muted leading-relaxed">
+              ในระยะเวลา <strong>2 เดือนที่ผ่านมานี้</strong> ท่านมีอาการ พฤติกรรมหรือความรู้สึกต่อไปนี้มากน้อยเพียงใด
+              โปรดเลือกระดับอาการที่เกิดขึ้นกับตัวท่านตามความเป็นจริงมากที่สุด (0 = ไม่เคยเลย · 1 = เป็นครั้งคราว · 2 = เป็นบ่อยๆ · 3 = เป็นประจำ)
             </p>
             {STRESS_QUESTIONS.map((qText, idx) => (
               <div
@@ -173,7 +184,7 @@ export function StressPreTestGate({
                 <p className="font-display font-semibold text-xs sm:text-sm text-ink leading-relaxed">
                   {qText}
                 </p>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {STRESS_SCALE_LABELS.map((s) => {
                     const checked = answers[idx] === s.val;
                     return (
@@ -204,10 +215,10 @@ export function StressPreTestGate({
             ))}
           </div>
 
-          {/* Question 11 Safety */}
+          {/* Question 21 Safety */}
           <div className="rounded-2xl bg-rose-50/70 border border-rose-200 p-4 space-y-2.5">
             <label className="block font-display font-semibold text-xs sm:text-sm text-rose-950 leading-relaxed">
-              11. [ข้อคัดกรองความปลอดภัย] ในรอบ 1 เดือนที่ผ่านมา มีความรู้สึกท้อแท้รุนแรง
+              21. [ข้อคัดกรองความปลอดภัย] ในระยะเวลา 2 เดือนที่ผ่านมา มีความรู้สึกท้อแท้รุนแรง
               ไม่อยากอยู่ต่อ หรือมีความคิดทำร้ายตนเองหรือไม่?
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">

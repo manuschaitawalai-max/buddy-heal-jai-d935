@@ -1212,7 +1212,7 @@ export default function App() {
         phase,
         score,
         safety,
-        answers: answers.slice(0, 10),
+        answers: answers.slice(0, 20),
         tier,
         needs: cleanNeeds,
         timestamp: now,
@@ -1253,11 +1253,11 @@ export default function App() {
       const tierMeta = STRESS_TIER_META[tier];
       showToast(
         tier === 'high' ? '🆘' : '📊',
-        `บันทึก ${phase === 'pre' ? 'Pre-test' : 'Post-test'} แล้ว (${tierMeta.thaiLabel}) +15 คะแนน`
+        `บันทึก ${phase === 'pre' ? 'Pre-test' : 'Post-test'} ST-20 แล้ว (${score}/60 • ${tierMeta.thaiLabel}) +15 คะแนน`
       );
       trackActivityEvent(
         'assessment',
-        `${phase === 'pre' ? 'Pre-test' : 'Post-test'} T-PSS-10 (${score}/40)`
+        `${phase === 'pre' ? 'Pre-test' : 'Post-test'} ST-20 (${score}/60)`
       );
 
       void syncCloudSafe(
@@ -1267,7 +1267,7 @@ export default function App() {
             kind: phase === 'pre' ? 'stress_pre' : 'stress_post',
             answers: record.answers,
             total: score,
-            average: Number((score / 10).toFixed(2)),
+            average: Number((score / 20).toFixed(2)),
             extraScore: safety,
             tierLabel: tierMeta.thaiLabel.slice(0, 120),
             needs: cleanNeeds,

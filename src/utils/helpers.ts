@@ -534,13 +534,20 @@ export function buildLineSummary(
   }
 
   if (type === 'assessment' || type === 'all') {
+    const getSt20ShortLabel = (score: number, safety = 0): string => {
+      if (safety >= 1 || score >= 30) return 'เครียดมาก (สูงกว่าปกติมาก)';
+      if (score >= 26) return 'เครียดปานกลาง';
+      if (score >= 18) return 'เครียดสูงกว่าปกติเล็กน้อย';
+      if (score >= 6) return 'ปกติ / ไม่เครียด';
+      return 'เครียดต่ำกว่าเกณฑ์ปกติ';
+    };
     if (sPre) {
-      const preLabel = sPre.tier === 'high' ? 'ระดับสูง' : sPre.tier === 'moderate' ? 'ระดับปานกลาง' : 'ระดับปกติ';
-      lines.push(`🩺 ความเครียดก่อนทำกิจกรรม (Pre-test • T-PSS-10): ${sPre.score}/40 คะแนน (${preLabel})`);
+      const preLabel = getSt20ShortLabel(sPre.score, sPre.safety);
+      lines.push(`🩺 ความเครียดก่อนทำกิจกรรม (Pre-test • ST-20): ${sPre.score}/60 คะแนน (${preLabel})`);
     }
     if (sPost) {
-      const postLabel = sPost.tier === 'high' ? 'ระดับสูง' : sPost.tier === 'moderate' ? 'ระดับปานกลาง' : 'ระดับปกติ';
-      lines.push(`📊 ความเครียดหลังทำกิจกรรม (Post-test • T-PSS-10): ${sPost.score}/40 คะแนน (${postLabel})`);
+      const postLabel = getSt20ShortLabel(sPost.score, sPost.safety);
+      lines.push(`📊 ความเครียดหลังทำกิจกรรม (Post-test • ST-20): ${sPost.score}/60 คะแนน (${postLabel})`);
       if (sPre) {
         const diff = sPost.score - sPre.score;
         lines.push(
@@ -548,13 +555,8 @@ export function buildLineSummary(
         );
       }
     } else if (assess) {
-      const lvl =
-        assess.safety >= 1 || assess.score >= 27
-          ? 'ระดับสูง'
-          : assess.score >= 14
-            ? 'ระดับปานกลาง'
-            : 'ระดับปกติ';
-      lines.push(`🩺 ผลประเมินเครียด (T-PSS-10): ${assess.score}/40 คะแนน (${lvl})`);
+      const lvl = getSt20ShortLabel(assess.score, assess.safety);
+      lines.push(`🩺 ผลประเมินเครียด (ST-20): ${assess.score}/60 คะแนน (${lvl})`);
     }
     if (resAssess) {
       lines.push(`🧪 ผลประเมินตามเกณฑ์งานวิจัย (5 ข้อ): ${resAssess.total}/25 คะแนน`);

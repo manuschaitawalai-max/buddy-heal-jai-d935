@@ -549,7 +549,7 @@ export function GamesView({
             </span>
             <h2 className="text-xl sm:text-2xl font-bold text-ink mt-1.5">เกมผ่อนคลายเติมพลังใจ</h2>
             <p className="text-xs sm:text-sm text-ink-muted">
-              เลือกเกมที่แนะนำตามระดับความเครียด <strong>{tierMeta.thaiLabel}</strong> ({preRecord.score}/40)
+              เลือกเกมที่แนะนำตามระดับความเครียด <strong>{tierMeta.thaiLabel}</strong> ({preRecord.score}/60)
             </p>
           </div>
           <div className="bg-pink-50 px-4 py-2 rounded-2xl border border-pink-100 text-sm font-display shrink-0 self-start sm:self-auto">

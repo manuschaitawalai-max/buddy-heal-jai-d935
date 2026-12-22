@@ -73,7 +73,7 @@ service cloud.firestore {
     }
 
     function isValidAnswersList(arr) {
-      return arr is list && arr.size() >= 1 && arr.size() <= 12 && arr[0] is number;
+      return arr is list && arr.size() >= 1 && arr.size() <= 20 && arr[0] is number;
     }
 
     function isValidWeeklyQuestWeeksList(arr) {
@@ -81,7 +81,7 @@ service cloud.firestore {
     }
 
     function isValidOptionalAnswersList(arr) {
-      return arr is list && arr.size() <= 12 && (arr.size() == 0 || arr[0] is number);
+      return arr is list && arr.size() <= 20 && (arr.size() == 0 || arr[0] is number);
     }
 
     function isValidDateKeysList(arr) {
@@ -188,13 +188,13 @@ service cloud.firestore {
         (!('latestMoodAt' in data) || (data.latestMoodAt is number && data.latestMoodAt >= 0)) &&
         (!('moodCount' in data) || (data.moodCount is number && data.moodCount >= 0 && data.moodCount <= 10000)) &&
         (!('moodAvgScore' in data) || (data.moodAvgScore is number && data.moodAvgScore >= 0 && data.moodAvgScore <= 5)) &&
-        (!('preStressScore' in data) || (data.preStressScore is number && data.preStressScore >= -1 && data.preStressScore <= 40)) &&
+        (!('preStressScore' in data) || (data.preStressScore is number && data.preStressScore >= -1 && data.preStressScore <= 60)) &&
         (!('preStressTier' in data) || isValidBoundedString(data.preStressTier, 0, 20)) &&
         (!('preStressAt' in data) || (data.preStressAt is number && data.preStressAt >= 0)) &&
-        (!('postStressScore' in data) || (data.postStressScore is number && data.postStressScore >= -1 && data.postStressScore <= 40)) &&
+        (!('postStressScore' in data) || (data.postStressScore is number && data.postStressScore >= -1 && data.postStressScore <= 60)) &&
         (!('postStressTier' in data) || isValidBoundedString(data.postStressTier, 0, 20)) &&
         (!('postStressAt' in data) || (data.postStressAt is number && data.postStressAt >= 0)) &&
-        (!('stressDiff' in data) || (data.stressDiff is number && data.stressDiff >= -40 && data.stressDiff <= 40)) &&
+        (!('stressDiff' in data) || (data.stressDiff is number && data.stressDiff >= -60 && data.stressDiff <= 60)) &&
         (!('a2PreTotal' in data) || (data.a2PreTotal is number && data.a2PreTotal >= 0 && data.a2PreTotal <= 100)) &&
         (!('a2PostTotal' in data) || (data.a2PostTotal is number && data.a2PostTotal >= 0 && data.a2PostTotal <= 100)) &&
         (!('a3Total' in data) || (data.a3Total is number && data.a3Total >= 0 && data.a3Total <= 100)) &&
@@ -294,7 +294,7 @@ service cloud.firestore {
         data.ownerId == userId &&
         isValidId(data.ownerId) &&
         data.phase in ['pre', 'post'] &&
-        data.score is number && data.score >= 0 && data.score <= 40 &&
+        data.score is number && data.score >= 0 && data.score <= 60 &&
         data.safety is number && data.safety >= 0 && data.safety <= 2 &&
         data.tier in ['normal', 'moderate', 'high'] &&
         isValidAnswersList(data.answers) &&
@@ -433,15 +433,15 @@ service cloud.firestore {
         (!('latestMoodAt' in data) || (data.latestMoodAt is number && data.latestMoodAt >= 0)) &&
         data.moodCount is number && data.moodCount >= 0 && data.moodCount <= 10000 &&
         data.moodAvgScore is number && data.moodAvgScore >= 0 && data.moodAvgScore <= 5 &&
-        data.preStressScore is number && data.preStressScore >= -1 && data.preStressScore <= 40 &&
+        data.preStressScore is number && data.preStressScore >= -1 && data.preStressScore <= 60 &&
         (!('preStressTier' in data) || isValidBoundedString(data.preStressTier, 0, 20)) &&
         (!('preStressSafety' in data) || (data.preStressSafety is number && data.preStressSafety >= 0 && data.preStressSafety <= 2)) &&
         (!('preStressAt' in data) || (data.preStressAt is number && data.preStressAt >= 0)) &&
-        data.postStressScore is number && data.postStressScore >= -1 && data.postStressScore <= 40 &&
+        data.postStressScore is number && data.postStressScore >= -1 && data.postStressScore <= 60 &&
         (!('postStressTier' in data) || isValidBoundedString(data.postStressTier, 0, 20)) &&
         (!('postStressSafety' in data) || (data.postStressSafety is number && data.postStressSafety >= 0 && data.postStressSafety <= 2)) &&
         (!('postStressAt' in data) || (data.postStressAt is number && data.postStressAt >= 0)) &&
-        data.stressDiff is number && data.stressDiff >= -40 && data.stressDiff <= 40 &&
+        data.stressDiff is number && data.stressDiff >= -60 && data.stressDiff <= 60 &&
         (!('a2PreTotal' in data) || (data.a2PreTotal is number && data.a2PreTotal >= 0 && data.a2PreTotal <= 100)) &&
         (!('a2PostTotal' in data) || (data.a2PostTotal is number && data.a2PostTotal >= 0 && data.a2PostTotal <= 100)) &&
         (!('a3Total' in data) || (data.a3Total is number && data.a3Total >= 0 && data.a3Total <= 100)) &&
@@ -605,17 +605,17 @@ service cloud.firestore {
 
     function isValidAnalyticsStressPart(m) {
       return m.lastStressTier in ['normal', 'moderate', 'high', ''] &&
-        m.preStressScore is number && m.preStressScore >= -1 && m.preStressScore <= 40 &&
+        m.preStressScore is number && m.preStressScore >= -1 && m.preStressScore <= 60 &&
         isValidBoundedString(m.preStressTier, 0, 20) &&
         m.preStressSafety is number && m.preStressSafety >= 0 && m.preStressSafety <= 2 &&
         m.preStressAt is number && m.preStressAt >= 0 &&
         isValidOptionalAnswersList(m.preStressAnswers) &&
-        m.postStressScore is number && m.postStressScore >= -1 && m.postStressScore <= 40 &&
+        m.postStressScore is number && m.postStressScore >= -1 && m.postStressScore <= 60 &&
         isValidBoundedString(m.postStressTier, 0, 20) &&
         m.postStressSafety is number && m.postStressSafety >= 0 && m.postStressSafety <= 2 &&
         m.postStressAt is number && m.postStressAt >= 0 &&
         isValidOptionalAnswersList(m.postStressAnswers) &&
-        m.stressDiff is number && m.stressDiff >= -40 && m.stressDiff <= 40;
+        m.stressDiff is number && m.stressDiff >= -60 && m.stressDiff <= 60;
     }
 
     function isValidAnalyticsResearchPart(m) {

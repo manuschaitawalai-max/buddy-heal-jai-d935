@@ -1402,7 +1402,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
               </p>
               <ul className="list-disc list-inside space-y-1 text-slate-600 pl-1">
                 <li>Username + Gmail / อีเมลที่สมัคร, PDPA, อุปกรณ์, พลังใจ และวิธีผ่อนคลาย</li>
-                <li>ผลประเมินครบชุดพร้อมคำตอบรายข้อ (T-PSS-10 Pre/Post 10 ข้อ, แบบประเมิน 2, 3, วิจัย 5 ข้อ)</li>
+                <li>ผลประเมินครบชุดพร้อมคำตอบรายข้อ (ST-20 Pre/Post 20 ข้อ, แบบประเมิน 2, 3, วิจัย 5 ข้อ)</li>
                 <li>ประวัติเช็กอินอารมณ์รายครั้ง ความสดใส แท็กสถานการณ์ และบันทึกเพิ่มเติม</li>
                 <li>Mind Quest 6 เกม, รอบหายใจพุท-โธ, 21-Day Challenge, เควสรายสัปดาห์ และใบรับรอง</li>
                 <li>แบบประเมินการใช้งานจริง (UAT) และคำขอปรึกษา/ส่งต่อรายบุคคล</li>
@@ -2104,7 +2104,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
 
                 <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1.5">
                   <div className="flex items-center justify-between text-xs text-slate-500">
-                    <span>T-PSS-10 (Pre → Post &amp; ผลต่าง)</span>
+                    <span>ST-20 (Pre → Post &amp; ผลต่าง)</span>
                     <Brain className="w-4 h-4 text-slate-400" />
                   </div>
                   <p className="text-2xl font-bold text-slate-900 tabular-nums">
