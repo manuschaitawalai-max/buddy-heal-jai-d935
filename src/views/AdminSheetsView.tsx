@@ -57,10 +57,12 @@ import {
 import {
   buildMasterAnalyticsFromFirebase,
   createMasterAnalyticsSpreadsheet,
+  DEFAULT_SPREADSHEET_TITLE,
   downloadWorkbookTabAsCsv,
   formatTabAsTsv,
   generateAutoSyncAppsScriptCode,
   isValidAppsScriptWebhookUrl,
+  normalizeBrandSpreadsheetTitle,
   parseSpreadsheetIdFromInput,
   pushWorkbookToAppsScript,
   setupAppsScriptHourlyTrigger,
@@ -131,10 +133,17 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
 
   const [config, setConfig] = useState<PublicAnalyticsConfig | null>(null);
   const [sheetInput, setSheetInput] = useState('');
-  const [newSheetTitle, setNewSheetTitle] = useState(
-    'Mind Space - สถิติบัญชีผู้ใช้งานทั้งหมด (Live Firebase)'
-  );
+  const [existingSheetTitle, setExistingSheetTitle] = useState(DEFAULT_SPREADSHEET_TITLE);
+  const [newSheetTitle, setNewSheetTitle] = useState(DEFAULT_SPREADSHEET_TITLE);
   const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
+
+  useEffect(() => {
+    const prevTitle = document.title;
+    document.title = 'Mind Space • ระบบหลังบ้าน (Admin)';
+    return () => {
+      document.title = prevTitle;
+    };
+  }, []);
 
   const initialAutoSync = useMemo(() => readAutoSyncSettings(), []);
   const [autoSyncEnabled, setAutoSyncEnabled] = useState<boolean>(initialAutoSync.enabled);
@@ -213,8 +222,20 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
       if (cfg?.spreadsheetUrl) {
         setSheetInput(cfg.spreadsheetUrl);
       }
+      if (cfg?.spreadsheetTitle) {
+        setExistingSheetTitle(normalizeBrandSpreadsheetTitle(cfg.spreadsheetTitle) || DEFAULT_SPREADSHEET_TITLE);
+      }
       if (cfg) {
         setAppsScriptInput(cfg.appsScriptUrl || '');
+      }
+      // Seamlessly migrate any previously saved legacy "Buddy Heal Jai" title in Firestore to "Mind Space"
+      if (cfg?.hadLegacySpreadsheetTitle && (cfg.spreadsheetUrl || cfg.appsScriptUrl)) {
+        void savePublicAnalyticsConfig({
+          appsScriptUrl: cfg.appsScriptUrl || '',
+          spreadsheetId: cfg.spreadsheetId || '',
+          spreadsheetUrl: cfg.spreadsheetUrl || '',
+          spreadsheetTitle: cfg.spreadsheetTitle || DEFAULT_SPREADSHEET_TITLE,
+        }).catch(() => {});
       }
       if (adminsResult.ok) {
         setAdminList(adminsResult.list);
@@ -582,7 +603,8 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
           const updated = await updateExistingAnalyticsSpreadsheet(
             token,
             action.spreadsheetId,
-            freshWorkbook
+            freshWorkbook,
+            action.spreadsheetTitle
           );
           await savePublicAnalyticsConfig({
             appsScriptUrl: config?.appsScriptUrl || '',
@@ -591,11 +613,12 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
             spreadsheetTitle: updated.title,
           });
           setSheetInput(updated.spreadsheetUrl);
+          setExistingSheetTitle(updated.title);
           const refreshedCfg = await loadPublicAnalyticsConfig();
           setConfig(refreshedCfg);
           onToast(
             '🔄',
-            `อัปเดตสถิติล่าสุดเข้า Google Sheets สำเร็จ (${updated.updatedCells.toLocaleString()} ช่อง)!`
+            `อัปเดตสถิติและชื่อไฟล์ "${updated.title}" เข้า Google Sheets สำเร็จ (${updated.updatedCells.toLocaleString()} ช่อง)!`
           );
         }
       };
@@ -631,16 +654,20 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
     }
     setErrorBanner(null);
     const url = `https://docs.google.com/spreadsheets/d/${id}/edit`;
+    const normalizedTargetTitle =
+      normalizeBrandSpreadsheetTitle(existingSheetTitle || config?.spreadsheetTitle) ||
+      DEFAULT_SPREADSHEET_TITLE;
     try {
       await savePublicAnalyticsConfig({
         appsScriptUrl: config?.appsScriptUrl || '',
         spreadsheetId: id,
         spreadsheetUrl: url,
-        spreadsheetTitle: config?.spreadsheetTitle || 'Mind Space - Backoffice Analytics',
+        spreadsheetTitle: normalizedTargetTitle,
       });
       const updatedCfg = await loadPublicAnalyticsConfig();
       setConfig(updatedCfg);
       setSheetInput(url);
+      setExistingSheetTitle(updatedCfg?.spreadsheetTitle || normalizedTargetTitle);
       onToast('🔗', 'ผูกลิงก์ Google Sheets เรียบร้อยแล้ว กดอัปเดตสถิติเข้าชีทได้ทันที');
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'ไม่สามารถบันทึกลิงก์ได้');
@@ -678,9 +705,18 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
       const freshWorkbook = buildMasterAnalyticsFromFirebase(freshSnapshot);
       setWorkbook(freshWorkbook);
 
+      const targetTitle =
+        normalizeBrandSpreadsheetTitle(existingSheetTitle || config?.spreadsheetTitle) ||
+        DEFAULT_SPREADSHEET_TITLE;
+
       if (canUseOAuthNow && token) {
         try {
-          await updateExistingAnalyticsSpreadsheet(token, linkedSpreadsheetId, freshWorkbook);
+          await updateExistingAnalyticsSpreadsheet(
+            token,
+            linkedSpreadsheetId,
+            freshWorkbook,
+            targetTitle
+          );
           setLastAutoSyncedAt(Date.now());
           return;
         } catch (err) {
@@ -689,7 +725,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
             clearWorkspaceSheetsAccessToken();
             setHasSheetsToken(false);
             if (canUseScriptNow) {
-              await pushWorkbookToAppsScript(scriptUrl, freshWorkbook);
+              await pushWorkbookToAppsScript(scriptUrl, freshWorkbook, targetTitle);
               setLastAutoSyncedAt(Date.now());
               return;
             }
@@ -707,7 +743,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
       }
 
       if (canUseScriptNow) {
-        await pushWorkbookToAppsScript(scriptUrl, freshWorkbook);
+        await pushWorkbookToAppsScript(scriptUrl, freshWorkbook, targetTitle);
         setLastAutoSyncedAt(Date.now());
       }
     } catch (err) {
@@ -719,6 +755,8 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
   }, [
     autoSyncIntervalMin,
     config?.appsScriptUrl,
+    config?.spreadsheetTitle,
+    existingSheetTitle,
     isAuthorized,
     linkedSpreadsheetId,
     loadingData,
@@ -835,7 +873,11 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
       const freshWorkbook = buildMasterAnalyticsFromFirebase(freshSnapshot);
       setWorkbook(freshWorkbook);
 
-      if (candidateUrl !== configuredAppsScriptUrl) {
+      const targetTitle =
+        normalizeBrandSpreadsheetTitle(existingSheetTitle || config?.spreadsheetTitle) ||
+        DEFAULT_SPREADSHEET_TITLE;
+
+      if (candidateUrl !== configuredAppsScriptUrl || targetTitle !== config?.spreadsheetTitle) {
         const fallbackUrl =
           config?.spreadsheetUrl ||
           (linkedSpreadsheetId
@@ -845,14 +887,14 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
           appsScriptUrl: candidateUrl,
           spreadsheetId: linkedSpreadsheetId || config?.spreadsheetId || '',
           spreadsheetUrl: fallbackUrl,
-          spreadsheetTitle: config?.spreadsheetTitle || 'Mind Space - Backoffice Analytics',
+          spreadsheetTitle: targetTitle,
         });
         const refreshedCfg = await loadPublicAnalyticsConfig();
         setConfig(refreshedCfg);
         setAppsScriptInput(refreshedCfg?.appsScriptUrl || candidateUrl);
       }
 
-      const res = await pushWorkbookToAppsScript(candidateUrl, freshWorkbook);
+      const res = await pushWorkbookToAppsScript(candidateUrl, freshWorkbook, targetTitle);
       setLastAutoSyncedAt(Date.now());
       onToast('⚡', res.message);
     } catch (err) {
@@ -1385,7 +1427,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                   </div>
                   <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white flex items-center gap-2">
                     <FileSpreadsheet className="w-6 h-6 text-emerald-400 shrink-0" />
-                    <span>สร้างและอัปเดต Google Sheets สถิติครบ 7 แท็บ</span>
+                    <span>สร้างและอัปเดต Google Sheets สถิติ Mind Space ครบ 7 แท็บ</span>
                   </h2>
                   <p className="text-xs sm:text-sm text-slate-300 max-w-2xl leading-relaxed">
                     สร้างไฟล์ลง Google Drive โดยตรง หรือกดอัปเดตสถิติล่าสุดเข้าไฟล์เดิม ครบทุกบัญชีที่ล็อกอิน: Username + Gmail, PDPA, แบบประเมินทุกชุดพร้อมคำตอบรายข้อ, อารมณ์, Mind Quest 6 เกม, 21-Day Challenge, UAT และคำขอส่งต่อ
@@ -1498,7 +1540,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                     </div>
                     <p className="text-xs text-slate-300">
                       {config?.spreadsheetUrl
-                        ? `ไฟล์ที่เชื่อมต่ออยู่: ${config.spreadsheetTitle || 'Mind Space Analytics'}`
+                        ? `ไฟล์ที่เชื่อมต่ออยู่: ${normalizeBrandSpreadsheetTitle(config.spreadsheetTitle) || DEFAULT_SPREADSHEET_TITLE}`
                         : 'วางลิงก์ Google Sheets ที่ต้องการเขียนทับด้วยสถิติล่าสุดจาก Firebase'}
                     </p>
                     <div className="flex gap-1.5">
@@ -1520,6 +1562,13 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                         <span className="hidden sm:inline ml-1">ผูกลิงก์</span>
                       </button>
                     </div>
+                    <input
+                      type="text"
+                      value={existingSheetTitle}
+                      onChange={(e) => setExistingSheetTitle(e.target.value)}
+                      placeholder="ชื่อไฟล์ Google Sheets (เปลี่ยนชื่อไฟล์ให้อัตโนมัติเมื่ออัปเดต)"
+                      className="w-full rounded-lg border border-slate-600/80 bg-slate-900/90 px-3 py-2 text-xs text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-400"
+                    />
                   </div>
 
                   <div className="flex gap-2">
@@ -1531,7 +1580,9 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                           type: 'update',
                           spreadsheetId: linkedSpreadsheetId,
                           spreadsheetTitle:
-                            config?.spreadsheetTitle || 'Google Sheets ที่เชื่อมต่อไว้',
+                            normalizeBrandSpreadsheetTitle(
+                              existingSheetTitle || config?.spreadsheetTitle
+                            ) || DEFAULT_SPREADSHEET_TITLE,
                         })
                       }
                       className="flex-1 min-h-[48px] px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs sm:text-sm shadow-md transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
@@ -1567,7 +1618,8 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                     <FileSpreadsheet className="w-4 h-4 text-emerald-400 shrink-0" />
                     <span className="text-slate-300">Google Sheets ปัจจุบัน:</span>
                     <strong className="text-white truncate max-w-xs sm:max-w-md">
-                      {config.spreadsheetTitle || 'Mind Space - สถิติบัญชีผู้ใช้งาน'}
+                      {normalizeBrandSpreadsheetTitle(config.spreadsheetTitle) ||
+                        DEFAULT_SPREADSHEET_TITLE}
                     </strong>
                   </div>
                   <div className="flex items-center gap-2">
@@ -2235,7 +2287,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
               <p className="text-xs sm:text-sm text-slate-600 leading-relaxed break-words">
                 {confirmAction.type === 'create'
                   ? `ระบบจะสร้างไฟล์ Google Sheets ชื่อ "${confirmAction.title}" ใน Google Drive ของคุณ และเขียนข้อมูลสถิติล่าสุดจาก Firebase ครบทั้ง 7 แท็บ (เฉพาะบัญชีที่ล็อกอินเท่านั้น)`
-                  : `ระบบจะดึงข้อมูลล่าสุดจาก Firebase แล้วเขียนทับข้อมูลทั้ง 7 แท็บลงในไฟล์ "${confirmAction.spreadsheetTitle}" (${confirmAction.spreadsheetId})`}
+                  : `ระบบจะดึงข้อมูลล่าสุดจาก Firebase แล้วเขียนทับข้อมูลทั้ง 7 แท็บ พร้อมอัปเดตชื่อไฟล์เป็น "${confirmAction.spreadsheetTitle}" (${confirmAction.spreadsheetId})`}
               </p>
             </div>
 

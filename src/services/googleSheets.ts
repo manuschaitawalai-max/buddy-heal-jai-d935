@@ -81,6 +81,20 @@ export interface MasterAnalyticsWorkbook {
   tabs: AnalyticsSheetTab[];
 }
 
+export const DEFAULT_SPREADSHEET_TITLE =
+  'Mind Space - สถิติบัญชีผู้ใช้งานทั้งหมด (Live Firebase)';
+
+export function normalizeBrandSpreadsheetTitle(rawTitle: string | undefined | null): string {
+  const trimmed = String(rawTitle || '').trim();
+  if (!trimmed) return '';
+  return trimmed
+    .replace(/Buddy\s*Heal\s*Jai(?:\s*\(\s*บัดดี้ฮีลใจ\s*\))?/gi, 'Mind Space')
+    .replace(/บัดดี้ฮีลใจ/g, 'Mind Space')
+    .replace(/Mind Space\s*\(\s*Mind Space\s*\)/gi, 'Mind Space')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 const MIND_QUEST_GAME_NAMES: Record<number, string> = {
   1: 'เกม 1: จับสัญญาณความเครียด',
   2: 'เกม 2: พุทโธพิชิตความเครียด',
@@ -309,7 +323,7 @@ export function buildMasterAnalyticsFromFirebase(
 
   // 1. Overview Sheet (Logged-In Accounts ONLY)
   const overviewRows: SheetCellValue[][] = [
-    ['หัวข้อสรุปภาพรวม (เฉพาะบัญชีที่ล็อกอิน)', 'จำนวน / ค่าเฉลี่ย', 'รายละเอียดเพิ่มเติม', 'หมายเหตุ'],
+    ['หัวข้อสรุปภาพรวม Mind Space (เฉพาะบัญชีที่ล็อกอิน)', 'จำนวน / ค่าเฉลี่ย', 'รายละเอียดเพิ่มเติม', 'หมายเหตุ'],
     ['วัน-เวลาที่ดึงข้อมูลล่าสุดจาก Firebase', fmtTs(snapshot.fetchedAt), 'ข้อมูลสดจาก Firestore (ไม่รวม Guest ที่ไม่ล็อกอิน)', 'Live Cloud Sync'],
     ['จำนวนบัญชีผู้ใช้งานที่ล็อกอินทั้งหมด', `${users.length} บัญชี`, `Gmail โดยตรง: ${gmailUsers} | @bcn.ac.th: ${bcnUsers} (ผูก Gmail ${gmailLinkedUsers}) | อีเมลอื่น: ${otherEmailUsers}`, 'นับเฉพาะผู้ที่สมัคร/ล็อกอินด้วยอีเมล'],
     ['บัญชีที่ยินยอม PDPA & จริยธรรมการวิจัย', `${pdpaAcceptedCount} / ${users.length}`, `คิดเป็น ${pdpaConsentRatePct}%`, 'ยืนยันก่อนเข้าใช้งาน'],
@@ -1185,7 +1199,8 @@ export async function createMasterAnalyticsSpreadsheet(
   workbook: MasterAnalyticsWorkbook
 ): Promise<{ spreadsheetId: string; spreadsheetUrl: string; title: string }> {
   const cleanTitle =
-    title.trim() || `Mind Space - สถิติบัญชีผู้ใช้งาน (${formatThaiDateTime(Date.now())})`;
+    normalizeBrandSpreadsheetTitle(title) ||
+    `Mind Space - สถิติบัญชีผู้ใช้งาน (${formatThaiDateTime(Date.now())})`;
 
   const createPayload = {
     properties: {
@@ -1277,7 +1292,8 @@ export async function createMasterAnalyticsSpreadsheet(
 export async function updateExistingAnalyticsSpreadsheet(
   accessToken: string,
   spreadsheetId: string,
-  workbook: MasterAnalyticsWorkbook
+  workbook: MasterAnalyticsWorkbook,
+  desiredTitle?: string
 ): Promise<{ spreadsheetId: string; spreadsheetUrl: string; updatedCells: number; title: string }> {
   const meta = await googleSheetsFetch<{
     spreadsheetId: string;
@@ -1296,6 +1312,12 @@ export async function updateExistingAnalyticsSpreadsheet(
     { method: 'GET' }
   );
 
+  const currentTitle = (meta.properties?.title || '').trim();
+  const targetTitle =
+    normalizeBrandSpreadsheetTitle(desiredTitle) ||
+    normalizeBrandSpreadsheetTitle(currentTitle) ||
+    DEFAULT_SPREADSHEET_TITLE;
+
   const existingByTitle = new Map<
     string,
     { sheetId: number; rowCount: number; columnCount: number }
@@ -1313,6 +1335,17 @@ export async function updateExistingAnalyticsSpreadsheet(
   });
 
   const structuralRequests: unknown[] = [];
+
+  if (targetTitle && targetTitle !== currentTitle) {
+    structuralRequests.push({
+      updateSpreadsheetProperties: {
+        properties: {
+          title: targetTitle,
+        },
+        fields: 'title',
+      },
+    });
+  }
 
   for (const tab of workbook.tabs) {
     const neededRows = Math.max(80, tab.rows.length + 30);
@@ -1431,7 +1464,7 @@ export async function updateExistingAnalyticsSpreadsheet(
     spreadsheetUrl:
       meta.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
     updatedCells: batchRes.totalUpdatedCells || 0,
-    title: meta.properties?.title || 'Mind Space - Backoffice Analytics',
+    title: targetTitle || 'Mind Space - Backoffice Analytics',
   };
 }
 
@@ -1755,7 +1788,8 @@ export function isValidAppsScriptWebhookUrl(url: string): boolean {
 
 export async function pushWorkbookToAppsScript(
   appsScriptUrl: string,
-  workbook: MasterAnalyticsWorkbook
+  workbook: MasterAnalyticsWorkbook,
+  spreadsheetTitle?: string
 ): Promise<{ mode: 'cors' | 'no-cors'; message: string }> {
   const cleanUrl = appsScriptUrl.trim();
   if (!isValidAppsScriptWebhookUrl(cleanUrl)) {
@@ -1763,8 +1797,10 @@ export async function pushWorkbookToAppsScript(
       'ลิงก์ Google Apps Script ไม่ถูกต้อง กรุณาวางลิงก์ที่ลงท้ายด้วย /exec (https://script.google.com/macros/s/.../exec)'
     );
   }
+  const cleanTitle = normalizeBrandSpreadsheetTitle(spreadsheetTitle);
   const payload = {
     action: 'syncWorkbook',
+    spreadsheetTitle: cleanTitle || undefined,
     generatedAt: workbook.generatedAt,
     generatedAtText: fmtTs(workbook.generatedAt),
     tabs: workbook.tabs.map((tab) => ({
@@ -2095,6 +2131,25 @@ export function generateAutoSyncAppsScriptCode(): string {
 // 4. คัดลอก URL ที่ลงท้ายด้วย /exec มาวางในระบบหลังบ้านเว็บ Mind Space
 // ============================================================
 
+function ensureMindSpaceTitle_(ss, desiredTitle) {
+  try {
+    var currentName = String(ss.getName() || '').trim();
+    var baseName = desiredTitle ? String(desiredTitle).trim() : currentName;
+    if (!baseName) return;
+    var nextName = baseName
+      .replace(/Buddy\\s*Heal\\s*Jai(?:\\s*\\(\\s*บัดดี้ฮีลใจ\\s*\\))?/gi, 'Mind Space')
+      .replace(/บัดดี้ฮีลใจ/g, 'Mind Space')
+      .replace(/Mind Space\\s*\\(\\s*Mind Space\\s*\\)/gi, 'Mind Space')
+      .replace(/\\s{2,}/g, ' ')
+      .trim();
+    if (nextName && nextName !== currentName) {
+      ss.rename(nextName);
+    }
+  } catch (e) {
+    // ignore if rename is restricted
+  }
+}
+
 function sanitizeCell_(val) {
   if (typeof val === 'number') return isFinite(val) ? val : 0;
   var s = val === null || val === undefined ? '' : String(val);
@@ -2351,7 +2406,7 @@ function recalculateFullOverview_(ss, updatedAtText, syncModeLabel) {
   }
 
   var outRows = [
-    ['หัวข้อสรุปภาพรวม (เฉพาะบัญชีที่ล็อกอิน)', 'จำนวน / ค่าเฉลี่ย', 'รายละเอียดเพิ่มเติม', 'หมายเหตุ'],
+    ['หัวข้อสรุปภาพรวม Mind Space (เฉพาะบัญชีที่ล็อกอิน)', 'จำนวน / ค่าเฉลี่ย', 'รายละเอียดเพิ่มเติม', 'หมายเหตุ'],
     ['วัน-เวลาที่อัปเดตอัตโนมัติล่าสุด', String(updatedAtText || fmtThaiNow_()), String(syncModeLabel || 'อัปเดตอัตโนมัติผ่าน Google Apps Script'), 'Auto-Sync 24/7'],
     ['จำนวนบัญชีผู้ใช้งานที่ล็อกอินทั้งหมด', totalUsers + ' บัญชี', 'Gmail โดยตรง: ' + gmailUsers + ' | @bcn.ac.th: ' + bcnUsers + ' (ผูก Gmail ' + gmailLinkedUsers + ') | อีเมลอื่น: ' + otherEmailUsers, 'นับเฉพาะผู้ที่สมัคร/ล็อกอินด้วยอีเมล'],
     ['บัญชีที่ยินยอม PDPA & จริยธรรมการวิจัย', pdpaAcceptedCount + ' / ' + totalUsers, 'คิดเป็น ' + pdpaPct + '%', 'ยืนยันก่อนเข้าใช้งาน'],
@@ -2405,6 +2460,7 @@ function recalculateFullOverview_(ss, updatedAtText, syncModeLabel) {
 
 function hourlyOverviewSync() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
+  ensureMindSpaceTitle_(ss);
   recalculateFullOverview_(ss, fmtThaiNow_(), 'ตั้งเวลาอัปเดตอัตโนมัติทุกๆ 1 ชั่วโมง (Hourly Trigger)');
 }
 
@@ -2477,6 +2533,7 @@ function doPost(e) {
     var raw = e && e.postData && e.postData.contents ? e.postData.contents : '{}';
     var payload = JSON.parse(raw);
     var ss = SpreadsheetApp.getActiveSpreadsheet();
+    ensureMindSpaceTitle_(ss, payload.spreadsheetTitle);
 
     if (payload.action === 'setupHourlyTrigger') {
       var msg = installHourlyAutoSyncTrigger();

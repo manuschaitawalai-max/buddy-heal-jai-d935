@@ -78,6 +78,7 @@ import { classifyStressTier, STRESS_TIER_META } from '../utils/stressSegmentatio
 import {
   buildSingleUserAppsScriptPayload,
   isValidAppsScriptWebhookUrl,
+  normalizeBrandSpreadsheetTitle,
 } from './googleSheets';
 
 function createResilientFirestore(targetApp: FirebaseApp, dbId?: string): Firestore {
@@ -1560,6 +1561,7 @@ export interface PublicAnalyticsConfig {
   spreadsheetId: string;
   spreadsheetUrl: string;
   spreadsheetTitle: string;
+  hadLegacySpreadsheetTitle?: boolean;
   updatedByEmail: string;
   updatedAtMs: number;
 }
@@ -1571,11 +1573,14 @@ export async function loadPublicAnalyticsConfig(): Promise<PublicAnalyticsConfig
     if (!snap.exists()) return null;
     const d = snap.data();
     const updatedAtTs = d.updatedAt as Timestamp | undefined;
+    const rawTitle = String(d.spreadsheetTitle || '');
+    const normalizedTitle = normalizeBrandSpreadsheetTitle(rawTitle);
     return {
       appsScriptUrl: String(d.appsScriptUrl || ''),
       spreadsheetId: String(d.spreadsheetId || ''),
       spreadsheetUrl: String(d.spreadsheetUrl || ''),
-      spreadsheetTitle: String(d.spreadsheetTitle || ''),
+      spreadsheetTitle: normalizedTitle,
+      hadLegacySpreadsheetTitle: Boolean(rawTitle.trim() && normalizedTitle !== rawTitle.trim()),
       updatedByEmail: String(d.updatedByEmail || ''),
       updatedAtMs: updatedAtTs?.toMillis ? updatedAtTs.toMillis() : 0,
     };
@@ -1624,11 +1629,14 @@ export async function savePublicAnalyticsConfig(input: {
   if (!cleanUrl && !cleanScriptUrl) {
     throw new Error('กรุณาระบุลิงก์ Google Sheets หรือลิงก์ Apps Script ค่ะ');
   }
+  const normalizedTitle =
+    normalizeBrandSpreadsheetTitle(input.spreadsheetTitle) ||
+    'Mind Space - Backoffice Analytics';
   await setDoc(doc(adminDb, 'analyticsConfig', 'public'), {
     appsScriptUrl: cleanScriptUrl,
     spreadsheetId: cleanId,
     spreadsheetUrl: cleanUrl,
-    spreadsheetTitle: clampStr(input.spreadsheetTitle || 'Mind Space - Backoffice Analytics', 160),
+    spreadsheetTitle: clampStr(normalizedTitle, 160),
     updatedByEmail: clampStr(adminAuth.currentUser.email.toLowerCase(), 120),
     updatedAt: serverTimestamp(),
   });
