@@ -2237,18 +2237,6 @@ export default function App() {
       ? 'pretest'
       : null;
 
-  const handleOpenAdmin = useCallback(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        window.history.pushState({}, '', '/admin');
-      } catch {
-        // Ignore restricted history API errors inside embedded webviews
-      }
-      window.scrollTo({ top: 0, behavior: 'auto' });
-    }
-    setIsAdminRoute(true);
-  }, []);
-
   const handleExitAdmin = useCallback(() => {
     if (typeof window !== 'undefined') {
       try {
@@ -2300,7 +2288,6 @@ export default function App() {
             onSubmitEmailAuth={handleSubmitEmailAuth}
             onSendPasswordReset={handleSendPasswordReset}
             onContinueAsGuest={handleContinueAsGuest}
-            onOpenAdmin={handleOpenAdmin}
           />
         ) : gateStage === 'pretest' ? (
           <StressPreTestGate
@@ -2427,18 +2414,6 @@ export default function App() {
             </a>{' '}
             (ตลอด 24 ชั่วโมง)
           </p>
-          <div className="pt-1">
-            <a
-              href="/?page=admin"
-              onClick={(e) => {
-                e.preventDefault();
-                handleOpenAdmin();
-              }}
-              className="inline-flex items-center justify-center min-h-[36px] px-3 py-1 rounded-lg text-[11px] text-slate-400 hover:text-slate-600 hover:bg-white/70 underline underline-offset-2 transition"
-            >
-              ระบบหลังบ้านสำหรับแอดมิน (/admin)
-            </a>
-          </div>
         </footer>
       </main>
 
