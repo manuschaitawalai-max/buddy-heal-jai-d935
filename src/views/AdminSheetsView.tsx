@@ -78,10 +78,31 @@ interface AdminSheetsViewProps {
 
 type ConfirmAction =
   | { type: 'create'; title: string }
-  | { type: 'update'; spreadsheetId: string; spreadsheetTitle: string }
+  | {
+      type: 'update';
+      spreadsheetId: string;
+      spreadsheetTitle: string;
+      viaAppsScript?: boolean;
+    }
   | null;
 
+type SyncStatusBanner = {
+  type: 'working' | 'success' | 'error';
+  text: string;
+  needsOAuthReconnect?: boolean;
+} | null;
+
 type AutoSyncIntervalMin = 1 | 3 | 5 | 15 | 60;
+
+function withAdminTimeout<T>(promise: Promise<T>, ms: number, timeoutMessage: string): Promise<T> {
+  let timerId: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timerId = setTimeout(() => reject(new Error(timeoutMessage)), ms);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timerId !== null) clearTimeout(timerId);
+  });
+}
 
 const AUTO_SYNC_STORAGE_KEY = 'bhj_admin_auto_sync_v1';
 
@@ -125,6 +146,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
 
   const [loadingData, setLoadingData] = useState(false);
   const [syncingSheets, setSyncingSheets] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<SyncStatusBanner>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
   const [workbook, setWorkbook] = useState<MasterAnalyticsWorkbook | null>(null);
@@ -305,8 +327,12 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
         if (!active) return;
         redirectCheckDone = true;
         if (res.user) {
-          setHasSheetsToken(res.hasSheetsAccess || Boolean(getWorkspaceSheetsAccessToken()));
+          const gotSheets = res.hasSheetsAccess || Boolean(getWorkspaceSheetsAccessToken());
+          setHasSheetsToken(gotSheets);
           applyAuthenticatedUser(res.user, res.wasPending);
+          if (res.hasSheetsAccess) {
+            onToast('📊', 'เชื่อมต่อสิทธิ์ Google Sheets เรียบร้อยแล้ว กดอัปเดตสถิติได้เลย!');
+          }
           return;
         }
         if (res.redirectBlockedOrEmpty) {
@@ -559,14 +585,6 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
     onToast('👋', 'ออกจากระบบหลังบ้านเรียบร้อยแล้ว');
   };
 
-  const ensureValidSheetsToken = async (): Promise<string> => {
-    const existing = getWorkspaceSheetsAccessToken();
-    if (existing) return existing;
-    const fresh = await authorizeWorkspaceSheetsAccess();
-    setHasSheetsToken(true);
-    return fresh;
-  };
-
   const executeConfirmedSheetAction = async () => {
     if (!confirmAction) return;
     const action = confirmAction;
@@ -574,71 +592,182 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
     setSyncingSheets(true);
     setErrorBanner(null);
 
-    try {
-      let token = await ensureValidSheetsToken();
+    const candidateScriptUrl = appsScriptInput.trim() || (config?.appsScriptUrl || '').trim();
+    const canFallbackToScript = isValidAppsScriptWebhookUrl(candidateScriptUrl);
 
-      // Always pull freshest Firebase data right before writing to Google Sheets
-      const freshSnapshot = await fetchAllFirebaseBackofficeData();
+    try {
+      const targetTitle =
+        action.type === 'create'
+          ? normalizeBrandSpreadsheetTitle(action.title) || DEFAULT_SPREADSHEET_TITLE
+          : normalizeBrandSpreadsheetTitle(action.spreadsheetTitle) || DEFAULT_SPREADSHEET_TITLE;
+
+      // For updating an existing sheet: if Apps Script is explicitly chosen (or no OAuth token is active
+      // and Apps Script is already connected), sync directly via Apps Script with zero popup blockers!
+      const existingToken = getWorkspaceSheetsAccessToken();
+      const shouldStartWithAppsScript =
+        action.type === 'update' &&
+        canFallbackToScript &&
+        (action.viaAppsScript || !existingToken);
+
+      let token = existingToken;
+      let useAppsScriptPath = shouldStartWithAppsScript;
+
+      if (!useAppsScriptPath && !token) {
+        // Request Google Sheets OAuth IMMEDIATELY inside click gesture so browsers never block the popup
+        setSyncStatus({
+          type: 'working',
+          text: 'กำลังขอสิทธิ์เชื่อมต่อ Google Sheets...',
+        });
+        try {
+          token = await authorizeWorkspaceSheetsAccess();
+          setHasSheetsToken(true);
+        } catch (oauthErr) {
+          if (action.type === 'update' && canFallbackToScript) {
+            useAppsScriptPath = true;
+          } else {
+            throw oauthErr;
+          }
+        }
+      }
+
+      // Renew Firebase admin session token if waking from idle, then pull freshest Firestore data
+      setSyncStatus({
+        type: 'working',
+        text: 'กำลังดึงข้อมูลล่าสุดจาก Firebase...',
+      });
+      await refreshAdminSessionToken(4500);
+      const freshSnapshot = await withAdminTimeout(
+        fetchAllFirebaseBackofficeData(),
+        25_000,
+        'ดึงข้อมูลล่าสุดจาก Firebase ใช้เวลานานเกินไป กรุณาลองกดอัปเดตอีกครั้งค่ะ'
+      );
       const freshWorkbook = buildMasterAnalyticsFromFirebase(freshSnapshot);
       setWorkbook(freshWorkbook);
 
-      const runWithRetry = async () => {
-        if (action.type === 'create') {
-          const created = await createMasterAnalyticsSpreadsheet(
-            token,
-            action.title,
-            freshWorkbook
-          );
-          await savePublicAnalyticsConfig({
-            appsScriptUrl: config?.appsScriptUrl || '',
-            spreadsheetId: created.spreadsheetId,
-            spreadsheetUrl: created.spreadsheetUrl,
-            spreadsheetTitle: created.title,
-          });
-          setSheetInput(created.spreadsheetUrl);
+      const syncConfigNonFatal = async (payload: {
+        appsScriptUrl: string;
+        spreadsheetId: string;
+        spreadsheetUrl: string;
+        spreadsheetTitle: string;
+      }) => {
+        try {
+          await savePublicAnalyticsConfig(payload);
           const refreshedCfg = await loadPublicAnalyticsConfig();
-          setConfig(refreshedCfg);
-          onToast('🎉', 'สร้าง Google Sheets ใหม่และส่งข้อมูลบัญชีที่ล็อกอินครบทั้ง 7 แท็บแล้ว!');
-        } else {
-          const updated = await updateExistingAnalyticsSpreadsheet(
-            token,
-            action.spreadsheetId,
-            freshWorkbook,
-            action.spreadsheetTitle
-          );
-          await savePublicAnalyticsConfig({
-            appsScriptUrl: config?.appsScriptUrl || '',
-            spreadsheetId: updated.spreadsheetId,
-            spreadsheetUrl: updated.spreadsheetUrl,
-            spreadsheetTitle: updated.title,
-          });
-          setSheetInput(updated.spreadsheetUrl);
-          setExistingSheetTitle(updated.title);
-          const refreshedCfg = await loadPublicAnalyticsConfig();
-          setConfig(refreshedCfg);
-          onToast(
-            '🔄',
-            `อัปเดตสถิติและชื่อไฟล์ "${updated.title}" เข้า Google Sheets สำเร็จ (${updated.updatedCells.toLocaleString()} ช่อง)!`
-          );
+          if (refreshedCfg) {
+            setConfig(refreshedCfg);
+          }
+        } catch (cfgErr) {
+          console.warn('Non-fatal analyticsConfig save warning after Sheets update:', cfgErr);
         }
       };
 
+      if (action.type === 'create') {
+        setSyncStatus({
+          type: 'working',
+          text: 'กำลังสร้างไฟล์ Google Sheets ใหม่และเขียนข้อมูลทั้ง 7 แท็บ...',
+        });
+        const created = await createMasterAnalyticsSpreadsheet(token, targetTitle, freshWorkbook);
+        setSheetInput(created.spreadsheetUrl);
+        setExistingSheetTitle(created.title);
+        await syncConfigNonFatal({
+          appsScriptUrl: candidateScriptUrl,
+          spreadsheetId: created.spreadsheetId,
+          spreadsheetUrl: created.spreadsheetUrl,
+          spreadsheetTitle: created.title,
+        });
+        const doneMsg = `สร้างไฟล์ "${created.title}" และส่งข้อมูลล่าสุดครบทั้ง 7 แท็บเรียบร้อยแล้ว (${formatThaiDateTime(Date.now())})`;
+        setSyncStatus({ type: 'success', text: doneMsg });
+        setLastAutoSyncedAt(Date.now());
+        onToast('🎉', 'สร้าง Google Sheets ใหม่และส่งข้อมูลล่าสุดครบทั้ง 7 แท็บแล้ว!');
+        return;
+      }
+
+      // action.type === 'update'
+      const runAppsScriptUpdate = async () => {
+        setSyncStatus({
+          type: 'working',
+          text: 'กำลังอัปเดตค่าล่าสุดทั้ง 7 แท็บผ่าน Google Apps Script...',
+        });
+        const res = await pushWorkbookToAppsScript(candidateScriptUrl, freshWorkbook, targetTitle);
+        const fallbackUrl =
+          config?.spreadsheetUrl ||
+          (action.spreadsheetId
+            ? `https://docs.google.com/spreadsheets/d/${action.spreadsheetId}/edit`
+            : '');
+        await syncConfigNonFatal({
+          appsScriptUrl: candidateScriptUrl,
+          spreadsheetId: action.spreadsheetId || config?.spreadsheetId || '',
+          spreadsheetUrl: fallbackUrl,
+          spreadsheetTitle: targetTitle,
+        });
+        const doneMsg = `${res.message} (${freshWorkbook.summary.totalUsers} บัญชี • อัปเดตเมื่อ ${formatThaiDateTime(Date.now())})`;
+        setSyncStatus({ type: 'success', text: doneMsg });
+        setLastAutoSyncedAt(Date.now());
+        onToast('🔄', doneMsg);
+      };
+
+      if (useAppsScriptPath) {
+        await runAppsScriptUpdate();
+        return;
+      }
+
+      setSyncStatus({
+        type: 'working',
+        text: 'กำลังเขียนสถิติล่าสุดทั้ง 7 แท็บลง Google Sheets...',
+      });
       try {
-        await runWithRetry();
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : '';
+        const updated = await updateExistingAnalyticsSpreadsheet(
+          token,
+          action.spreadsheetId,
+          freshWorkbook,
+          targetTitle
+        );
+        setSheetInput(updated.spreadsheetUrl);
+        setExistingSheetTitle(updated.title);
+        await syncConfigNonFatal({
+          appsScriptUrl: candidateScriptUrl,
+          spreadsheetId: updated.spreadsheetId,
+          spreadsheetUrl: updated.spreadsheetUrl,
+          spreadsheetTitle: updated.title,
+        });
+        const doneMsg = `อัปเดตค่าล่าสุดลง "${updated.title}" สำเร็จ (${updated.updatedCells.toLocaleString()} ช่อง • ${freshWorkbook.summary.totalUsers} บัญชี • ${formatThaiDateTime(Date.now())})`;
+        setSyncStatus({ type: 'success', text: doneMsg });
+        setLastAutoSyncedAt(Date.now());
+        onToast('🔄', doneMsg);
+      } catch (writeErr) {
+        const msg = writeErr instanceof Error ? writeErr.message : '';
         if (msg.startsWith('TOKEN_EXPIRED_OR_DENIED:')) {
           clearWorkspaceSheetsAccessToken();
-          token = await authorizeWorkspaceSheetsAccess();
-          setHasSheetsToken(true);
-          await runWithRetry();
-        } else {
-          throw err;
+          setHasSheetsToken(false);
         }
+        if (canFallbackToScript) {
+          await runAppsScriptUpdate();
+          return;
+        }
+        if (msg.startsWith('TOKEN_EXPIRED_OR_DENIED:')) {
+          const expiredMsg =
+            'สิทธิ์ Google Sheets ชั่วคราวหมดอายุ กรุณากดปุ่ม "เชื่อมต่อสิทธิ์ Google Sheets ใหม่" ด้านล่างแล้วกดอัปเดตอีกครั้งค่ะ';
+          setErrorBanner(expiredMsg);
+          setSyncStatus({ type: 'error', text: expiredMsg, needsOAuthReconnect: true });
+          onToast('⚠️', 'สิทธิ์ Google Sheets หมดอายุ กดเชื่อมต่อสิทธิ์ใหม่ได้เลย');
+          return;
+        }
+        throw writeErr;
       }
     } catch (err) {
       const formatted = formatAuthOrSheetsError(err, 'เกิดข้อผิดพลาดระหว่างอัปเดต Google Sheets');
-      if (formatted) setErrorBanner(formatted);
+      if (formatted) {
+        setErrorBanner(formatted);
+        setSyncStatus({
+          type: 'error',
+          text: formatted,
+          needsOAuthReconnect:
+            formatted.includes('สิทธิ์') || formatted.includes('ป๊อปอัป') || formatted.includes('หมดอายุ'),
+        });
+        onToast('⚠️', formatted);
+      } else {
+        setSyncStatus(null);
+      }
     } finally {
       setSyncingSheets(false);
     }
@@ -861,15 +990,26 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
   const handleSyncViaAppsScriptNow = async () => {
     const candidateUrl = appsScriptInput.trim() || configuredAppsScriptUrl;
     if (!isValidAppsScriptWebhookUrl(candidateUrl)) {
-      setErrorBanner(
-        'กรุณาวางลิงก์ Web App จาก Google Apps Script ที่ลงท้ายด้วย /exec ก่อนกดอัปเดตค่ะ'
-      );
+      const msg =
+        'กรุณาวางลิงก์ Web App จาก Google Apps Script ที่ลงท้ายด้วย /exec ก่อนกดอัปเดตค่ะ';
+      setErrorBanner(msg);
+      setSyncStatus({ type: 'error', text: msg });
+      onToast('⚠️', msg);
       return;
     }
     setSyncingViaScript(true);
     setErrorBanner(null);
+    setSyncStatus({
+      type: 'working',
+      text: 'กำลังดึงข้อมูลล่าสุดจาก Firebase และส่งผ่าน Apps Script...',
+    });
     try {
-      const freshSnapshot = await fetchAllFirebaseBackofficeData();
+      await refreshAdminSessionToken(4500);
+      const freshSnapshot = await withAdminTimeout(
+        fetchAllFirebaseBackofficeData(),
+        25_000,
+        'ดึงข้อมูลล่าสุดจาก Firebase ใช้เวลานานเกินไป กรุณาลองกดอัปเดตอีกครั้งค่ะ'
+      );
       const freshWorkbook = buildMasterAnalyticsFromFirebase(freshSnapshot);
       setWorkbook(freshWorkbook);
 
@@ -877,32 +1017,45 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
         normalizeBrandSpreadsheetTitle(existingSheetTitle || config?.spreadsheetTitle) ||
         DEFAULT_SPREADSHEET_TITLE;
 
+      const res = await pushWorkbookToAppsScript(candidateUrl, freshWorkbook, targetTitle);
+
       if (candidateUrl !== configuredAppsScriptUrl || targetTitle !== config?.spreadsheetTitle) {
         const fallbackUrl =
           config?.spreadsheetUrl ||
           (linkedSpreadsheetId
             ? `https://docs.google.com/spreadsheets/d/${linkedSpreadsheetId}/edit`
             : '');
-        await savePublicAnalyticsConfig({
-          appsScriptUrl: candidateUrl,
-          spreadsheetId: linkedSpreadsheetId || config?.spreadsheetId || '',
-          spreadsheetUrl: fallbackUrl,
-          spreadsheetTitle: targetTitle,
-        });
-        const refreshedCfg = await loadPublicAnalyticsConfig();
-        setConfig(refreshedCfg);
-        setAppsScriptInput(refreshedCfg?.appsScriptUrl || candidateUrl);
+        try {
+          await savePublicAnalyticsConfig({
+            appsScriptUrl: candidateUrl,
+            spreadsheetId: linkedSpreadsheetId || config?.spreadsheetId || '',
+            spreadsheetUrl: fallbackUrl,
+            spreadsheetTitle: targetTitle,
+          });
+          const refreshedCfg = await loadPublicAnalyticsConfig();
+          setConfig(refreshedCfg);
+          setAppsScriptInput(refreshedCfg?.appsScriptUrl || candidateUrl);
+        } catch (cfgErr) {
+          console.warn('Non-fatal config save warning after Apps Script sync:', cfgErr);
+        }
       }
 
-      const res = await pushWorkbookToAppsScript(candidateUrl, freshWorkbook, targetTitle);
+      const doneMsg = `${res.message} (${freshWorkbook.summary.totalUsers} บัญชี • อัปเดตเมื่อ ${formatThaiDateTime(Date.now())})`;
+      setSyncStatus({ type: 'success', text: doneMsg });
       setLastAutoSyncedAt(Date.now());
-      onToast('⚡', res.message);
+      onToast('⚡', doneMsg);
     } catch (err) {
       const formatted = formatAuthOrSheetsError(
         err,
         'ไม่สามารถส่งข้อมูลผ่าน Google Apps Script ได้'
       );
-      if (formatted) setErrorBanner(formatted);
+      if (formatted) {
+        setErrorBanner(formatted);
+        setSyncStatus({ type: 'error', text: formatted });
+        onToast('⚠️', formatted);
+      } else {
+        setSyncStatus(null);
+      }
     } finally {
       setSyncingViaScript(false);
     }
@@ -1574,24 +1727,41 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                   <div className="flex gap-2">
                     <button
                       type="button"
-                      disabled={!linkedSpreadsheetId || syncingSheets}
-                      onClick={() =>
+                      disabled={syncingSheets || syncingViaScript}
+                      onClick={() => {
+                        const targetId =
+                          parseSpreadsheetIdFromInput(sheetInput) || config?.spreadsheetId || '';
+                        const targetScript =
+                          appsScriptInput.trim() || configuredAppsScriptUrl;
+                        const hasValidScript = isValidAppsScriptWebhookUrl(targetScript);
+                        if (!targetId && !hasValidScript) {
+                          const msg =
+                            'กรุณาวางลิงก์ Google Sheets ในช่องด้านบน (หรือกดปุ่ม "สร้าง Google Sheets ใหม่ทันที" ฝั่งซ้าย) ก่อนกดอัปเดตค่ะ';
+                          setErrorBanner(msg);
+                          setSyncStatus({ type: 'error', text: msg });
+                          onToast('⚠️', 'กรุณาวางลิงก์ Google Sheets ก่อนกดอัปเดต');
+                          return;
+                        }
+                        setErrorBanner(null);
                         setConfirmAction({
                           type: 'update',
-                          spreadsheetId: linkedSpreadsheetId,
+                          spreadsheetId: targetId,
                           spreadsheetTitle:
                             normalizeBrandSpreadsheetTitle(
                               existingSheetTitle || config?.spreadsheetTitle
                             ) || DEFAULT_SPREADSHEET_TITLE,
-                        })
-                      }
+                          viaAppsScript: !targetId && hasValidScript,
+                        });
+                      }}
                       className="flex-1 min-h-[48px] px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs sm:text-sm shadow-md transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                     >
                       <RefreshCw
-                        className={`w-4 h-4 shrink-0 ${syncingSheets ? 'animate-spin' : ''}`}
+                        className={`w-4 h-4 shrink-0 ${syncingSheets || syncingViaScript ? 'animate-spin' : ''}`}
                       />
                       <span>
-                        {syncingSheets ? 'กำลังอัปเดต...' : 'อัปเดตสถิติเข้า Google Sheets นี้'}
+                        {syncingSheets || syncingViaScript
+                          ? 'กำลังดึงและอัปเดตค่าล่าสุด...'
+                          : 'อัปเดตค่าล่าสุดเข้า Google Sheets นี้'}
                       </span>
                     </button>
 
@@ -1610,6 +1780,40 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                   </div>
                 </div>
               </div>
+
+              {/* Inline Live Sync Status Banner right below the action cards */}
+              {syncStatus && (
+                <div
+                  className={`p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-2.5 text-xs ${
+                    syncStatus.type === 'success'
+                      ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-100'
+                      : syncStatus.type === 'working'
+                        ? 'bg-sky-500/15 border-sky-400/40 text-sky-100'
+                        : 'bg-rose-500/15 border-rose-400/40 text-rose-100'
+                  }`}
+                >
+                  <div className="flex items-start gap-2 min-w-0 flex-1">
+                    {syncStatus.type === 'working' ? (
+                      <RefreshCw className="w-4 h-4 text-sky-300 animate-spin shrink-0 mt-0.5" />
+                    ) : syncStatus.type === 'success' ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0 mt-0.5" />
+                    ) : (
+                      <ShieldAlert className="w-4 h-4 text-rose-300 shrink-0 mt-0.5" />
+                    )}
+                    <span className="leading-relaxed break-words">{syncStatus.text}</span>
+                  </div>
+                  {syncStatus.needsOAuthReconnect && (
+                    <button
+                      type="button"
+                      onClick={() => void handleAuthorizeSheets(false)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold whitespace-nowrap transition cursor-pointer shrink-0"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>เชื่อมต่อสิทธิ์ Google Sheets ใหม่</span>
+                    </button>
+                  )}
+                </div>
+              )}
 
               {/* Active Sheet Banner if exists */}
               {config?.spreadsheetUrl && (
@@ -2287,7 +2491,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
               <p className="text-xs sm:text-sm text-slate-600 leading-relaxed break-words">
                 {confirmAction.type === 'create'
                   ? `ระบบจะสร้างไฟล์ Google Sheets ชื่อ "${confirmAction.title}" ใน Google Drive ของคุณ และเขียนข้อมูลสถิติล่าสุดจาก Firebase ครบทั้ง 7 แท็บ (เฉพาะบัญชีที่ล็อกอินเท่านั้น)`
-                  : `ระบบจะดึงข้อมูลล่าสุดจาก Firebase แล้วเขียนทับข้อมูลทั้ง 7 แท็บ พร้อมอัปเดตชื่อไฟล์เป็น "${confirmAction.spreadsheetTitle}" (${confirmAction.spreadsheetId})`}
+                  : `ระบบจะดึงข้อมูลล่าสุดจาก Firebase แล้วเขียนทับข้อมูลทั้ง 7 แท็บ พร้อมอัปเดตชื่อไฟล์เป็น "${confirmAction.spreadsheetTitle}"${confirmAction.spreadsheetId ? ` (${confirmAction.spreadsheetId})` : ' ผ่าน Apps Script'}`}
               </p>
             </div>
 

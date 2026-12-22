@@ -483,9 +483,12 @@ export function buildMasterAnalyticsFromFirebase(
 export function parseSpreadsheetIdFromInput(input: string): string {
   const trimmed = input.trim();
   if (!trimmed) return '';
-  const match = trimmed.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/);
-  if (match && match[1]) return match[1];
-  if (/^[a-zA-Z0-9_-]{15,120}$/.test(trimmed)) return trimmed;
+  const urlMatch = trimmed.match(
+    /(?:\/spreadsheets(?:\/u\/\d+)?\/d\/|\/file\/d\/|[?&]id=)([a-zA-Z0-9_-]{15,120})/
+  );
+  if (urlMatch && urlMatch[1]) return urlMatch[1];
+  const compact = trimmed.replace(/\s+/g, '');
+  if (/^[a-zA-Z0-9_-]{15,120}$/.test(compact)) return compact;
   return '';
 }
 
@@ -506,19 +509,42 @@ function sanitizeSheetCell(val: SheetCellValue): SheetCellValue {
   return s;
 }
 
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs = 25_000
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error('การเชื่อมต่อ Google Sheets ใช้เวลานานเกินไป กรุณาลองกดอัปเดตอีกครั้งค่ะ');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function googleSheetsFetch<T>(
   url: string,
   accessToken: string,
   init: RequestInit = {}
 ): Promise<T> {
-  const res = await fetch(url, {
-    ...init,
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
-      ...(init.headers || {}),
+  const res = await fetchWithTimeout(
+    url,
+    {
+      ...init,
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+        ...(init.headers || {}),
+      },
     },
-  });
+    25_000
+  );
   const text = await res.text();
   let parsed: unknown = {};
   try {
@@ -1336,17 +1362,6 @@ export async function updateExistingAnalyticsSpreadsheet(
 
   const structuralRequests: unknown[] = [];
 
-  if (targetTitle && targetTitle !== currentTitle) {
-    structuralRequests.push({
-      updateSpreadsheetProperties: {
-        properties: {
-          title: targetTitle,
-        },
-        fields: 'title',
-      },
-    });
-  }
-
   for (const tab of workbook.tabs) {
     const neededRows = Math.max(80, tab.rows.length + 30);
     const neededCols = Math.max(36, tab.headers.length + 6);
@@ -1394,6 +1409,33 @@ export async function updateExistingAnalyticsSpreadsheet(
     });
   }
 
+  // Optional file rename is isolated so restricted rename permissions never block writing latest data
+  let finalTitle = currentTitle || targetTitle;
+  if (targetTitle && targetTitle !== currentTitle) {
+    try {
+      await googleSheetsFetch(
+        `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,
+        accessToken,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            requests: [
+              {
+                updateSpreadsheetProperties: {
+                  properties: { title: targetTitle },
+                  fields: 'title',
+                },
+              },
+            ],
+          }),
+        }
+      );
+      finalTitle = targetTitle;
+    } catch (renameErr) {
+      console.warn('Optional sheet rename warning:', renameErr);
+    }
+  }
+
   // Clear entire sheet by tab title (official Sheets API v4 syntax, never exceeds grid column limits)
   await googleSheetsFetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchClear`,
@@ -1404,7 +1446,7 @@ export async function updateExistingAnalyticsSpreadsheet(
         ranges: workbook.tabs.map((tab) => `'${tab.title}'`),
       }),
     }
-  );
+  ).catch((err) => console.warn('Optional batchClear warning:', err));
 
   const batchRes = await googleSheetsFetch<{
     totalUpdatedCells?: number;
@@ -1459,12 +1501,12 @@ export async function updateExistingAnalyticsSpreadsheet(
     ).catch((err) => console.warn('Optional sheet formatting warning:', err));
   }
 
+  const canonicalUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`;
   return {
     spreadsheetId,
-    spreadsheetUrl:
-      meta.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
+    spreadsheetUrl: canonicalUrl,
     updatedCells: batchRes.totalUpdatedCells || 0,
-    title: targetTitle || 'Mind Space - Backoffice Analytics',
+    title: normalizeBrandSpreadsheetTitle(finalTitle) || DEFAULT_SPREADSHEET_TITLE,
   };
 }
 
@@ -1812,42 +1854,57 @@ export async function pushWorkbookToAppsScript(
   const bodyText = JSON.stringify(payload);
 
   try {
-    const res = await fetch(cleanUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: bodyText,
-      redirect: 'follow',
-    });
+    const res = await fetchWithTimeout(
+      cleanUrl,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: bodyText,
+        redirect: 'follow',
+      },
+      25_000
+    );
     const text = await res.text();
     let parsed: { ok?: boolean; error?: string; message?: string } = {};
     try {
       parsed = JSON.parse(text) as { ok?: boolean; error?: string; message?: string };
     } catch {
-      // non-JSON response still means endpoint responded
+      // Check if Google returned an HTML login/permission page instead of executing the Web App
+      if (
+        /accounts\.google\.com|ServiceLogin|Sign in - Google Accounts|<!doctype html/i.test(text)
+      ) {
+        throw new Error(
+          'Apps Script Error: ลิงก์ Web App ยังไม่ได้ตั้งสิทธิ์เป็น "ทุกคน (Anyone)" กรุณาไปที่ Apps Script > ทำให้ใช้งานได้ > จัดการการทำให้ใช้งานได้ แล้วเลือกผู้ที่มีสิทธิ์เข้าถึงเป็น "ทุกคน" ค่ะ'
+        );
+      }
     }
     if (!res.ok || parsed.ok === false) {
       throw new Error(parsed.error || `Apps Script Error (HTTP ${res.status})`);
     }
     return {
       mode: 'cors',
-      message: parsed.message || 'ส่งข้อมูลครบทั้ง 7 แท็บผ่าน Apps Script สำเร็จ',
+      message: parsed.message || 'ส่งข้อมูลล่าสุดครบทั้ง 7 แท็บผ่าน Apps Script สำเร็จ',
     };
   } catch (err) {
     // Some mobile browsers block reading Apps Script's 302 redirect response body under strict CORS;
     // retry once with mode: 'no-cors' so Apps Script still executes the write cleanly.
     const msg = err instanceof Error ? err.message : '';
-    if (msg.startsWith('Apps Script Error')) {
+    if (msg.startsWith('Apps Script Error') || msg.includes('ใช้เวลานานเกินไป')) {
       throw err;
     }
-    await fetch(cleanUrl, {
-      method: 'POST',
-      mode: 'no-cors',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: bodyText,
-    });
+    await fetchWithTimeout(
+      cleanUrl,
+      {
+        method: 'POST',
+        mode: 'no-cors',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: bodyText,
+      },
+      25_000
+    );
     return {
       mode: 'no-cors',
-      message: 'ส่งคำสั่งอัปเดตทั้ง 7 แท็บไปยัง Google Apps Script เรียบร้อยแล้ว',
+      message: 'ส่งคำสั่งอัปเดตข้อมูลล่าสุดทั้ง 7 แท็บไปยัง Google Apps Script เรียบร้อยแล้ว',
     };
   }
 }

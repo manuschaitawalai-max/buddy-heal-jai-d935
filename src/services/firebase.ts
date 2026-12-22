@@ -1618,8 +1618,20 @@ export async function savePublicAnalyticsConfig(input: {
   if (!adminAuth.currentUser?.email) {
     throw new Error('กรุณาเข้าสู่ระบบผู้ดูแลก่อนบันทึกการตั้งค่าค่ะ');
   }
-  const cleanId = clampStr(input.spreadsheetId.trim(), 120);
-  const cleanUrl = clampStr(input.spreadsheetUrl.trim(), 300);
+  await withTimeout(adminAuth.currentUser.getIdToken(false), 4000, 'save-config-token').catch(
+    () => {}
+  );
+  const cleanId = clampStr(input.spreadsheetId.trim().replace(/[^a-zA-Z0-9_-]/g, ''), 120);
+  const rawUrl = input.spreadsheetUrl.trim();
+  const canonicalUrl = cleanId
+    ? `https://docs.google.com/spreadsheets/d/${cleanId}/edit`
+    : rawUrl;
+  const cleanUrl = clampStr(
+    /^https:\/\/docs\.google\.com\/spreadsheets\/d\/[a-zA-Z0-9_-]+/.test(canonicalUrl)
+      ? canonicalUrl
+      : '',
+    300
+  );
   const cleanScriptUrl = clampStr((input.appsScriptUrl || '').trim(), 300);
   if (cleanScriptUrl && !isValidAppsScriptWebhookUrl(cleanScriptUrl)) {
     throw new Error(
