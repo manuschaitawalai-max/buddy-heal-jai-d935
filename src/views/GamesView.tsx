@@ -198,14 +198,15 @@ export function GamesView({
   useEffect(() => {
     if (!bubbleRunning) return;
 
+    let remaining = 30;
     const timerId = window.setInterval(() => {
-      setBubbleTime((t) => {
-        if (t <= 1) {
-          stopBubbleGame(true);
-          return 0;
-        }
-        return t - 1;
-      });
+      remaining -= 1;
+      if (remaining <= 0) {
+        setBubbleTime(0);
+        stopBubbleGame(true);
+      } else {
+        setBubbleTime(remaining);
+      }
     }, 1000);
 
     const spawnerId = window.setInterval(() => {
@@ -337,14 +338,15 @@ export function GamesView({
   useEffect(() => {
     if (!catchRunning) return;
 
+    let remaining = 30;
     const timerId = window.setInterval(() => {
-      setCatchTime((t) => {
-        if (t <= 1) {
-          stopCatchGame(true);
-          return 0;
-        }
-        return t - 1;
-      });
+      remaining -= 1;
+      if (remaining <= 0) {
+        setCatchTime(0);
+        stopCatchGame(true);
+      } else {
+        setCatchTime(remaining);
+      }
     }, 1000);
 
     const spawnerId = window.setInterval(() => {
@@ -523,22 +525,6 @@ export function GamesView({
   const activeMeta =
     RELAXING_GAMES_META.find((m) => m.tab === activeTab) || RELAXING_GAMES_META[0];
 
-  const renderPostTestBanner = () => (
-    <div className="rounded-2xl bg-sky-50 border border-sky-200 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-      <div className="text-xs text-sky-950 min-w-0">
-        <strong>📈 วัดผลหลังเล่นเกม (Post-test):</strong>{' '}
-        พักใจเสร็จแล้ว ลองประเมิน Post-test เพื่อดูการเปลี่ยนแปลงของระดับความเครียด Before &amp; After
-      </div>
-      <button
-        type="button"
-        onClick={() => onNavigate('assessment')}
-        className="shrink-0 min-h-[40px] px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-600 text-white font-display font-semibold text-xs transition"
-      >
-        📊 ประเมิน Post-test
-      </button>
-    </div>
-  );
-
   return (
     <section className="animate-view space-y-6 w-full min-w-0">
       <div className="bg-white rounded-3xl p-4 sm:p-6 shadow-card border border-pink-100 space-y-4">
@@ -549,7 +535,7 @@ export function GamesView({
             </span>
             <h2 className="text-xl sm:text-2xl font-bold text-ink mt-1.5">เกมผ่อนคลายเติมพลังใจ</h2>
             <p className="text-xs sm:text-sm text-ink-muted">
-              เลือกเกมที่แนะนำตามระดับความเครียด <strong>{tierMeta.thaiLabel}</strong> ({preRecord.score}/60)
+              เลือกเกมที่แนะนำตามระดับความเครียด <strong>{tierMeta.thaiLabel}</strong> ({preRecord.score}/100)
             </p>
           </div>
           <div className="bg-pink-50 px-4 py-2 rounded-2xl border border-pink-100 text-sm font-display shrink-0 self-start sm:self-auto">
@@ -693,8 +679,6 @@ export function GamesView({
               </div>
             )}
           </div>
-
-          {bubbleFinishedScore !== null && renderPostTestBanner()}
         </div>
       )}
 
@@ -767,7 +751,6 @@ export function GamesView({
                   เล่นอีกรอบ
                 </button>
               </div>
-              {renderPostTestBanner()}
             </div>
           )}
         </div>
@@ -868,8 +851,6 @@ export function GamesView({
               เลื่อนขวา ➡️
             </button>
           </div>
-
-          {catchFinalScore !== null && renderPostTestBanner()}
         </div>
       )}
 
@@ -997,7 +978,6 @@ export function GamesView({
                   เล่นใหม่อีกครั้ง
                 </button>
               </div>
-              {renderPostTestBanner()}
             </div>
           )}
         </div>

@@ -534,20 +534,19 @@ export function buildLineSummary(
   }
 
   if (type === 'assessment' || type === 'all') {
-    const getSt20ShortLabel = (score: number, safety = 0): string => {
-      if (safety >= 1 || score >= 30) return 'เครียดมาก (สูงกว่าปกติมาก)';
-      if (score >= 26) return 'เครียดปานกลาง';
-      if (score >= 18) return 'เครียดสูงกว่าปกติเล็กน้อย';
-      if (score >= 6) return 'ปกติ / ไม่เครียด';
-      return 'เครียดต่ำกว่าเกณฑ์ปกติ';
+    const getSpst20ShortLabel = (score: number, safety = 0): string => {
+      if (safety >= 1 || score >= 62) return 'ความเครียดระดับรุนแรง';
+      if (score >= 42) return 'ความเครียดระดับสูง';
+      if (score >= 24) return 'ความเครียดระดับปานกลาง';
+      return 'ความเครียดระดับน้อย';
     };
     if (sPre) {
-      const preLabel = getSt20ShortLabel(sPre.score, sPre.safety);
-      lines.push(`🩺 ความเครียดก่อนทำกิจกรรม (Pre-test • ST-20): ${sPre.score}/60 คะแนน (${preLabel})`);
+      const preLabel = getSpst20ShortLabel(sPre.score, sPre.safety);
+      lines.push(`🩺 ความเครียดก่อนทำกิจกรรม (Pre-test • SPST-20): ${sPre.score}/100 คะแนน (${preLabel})`);
     }
     if (sPost) {
-      const postLabel = getSt20ShortLabel(sPost.score, sPost.safety);
-      lines.push(`📊 ความเครียดหลังทำกิจกรรม (Post-test • ST-20): ${sPost.score}/60 คะแนน (${postLabel})`);
+      const postLabel = getSpst20ShortLabel(sPost.score, sPost.safety);
+      lines.push(`📊 ความเครียดหลังทำกิจกรรม (Post-test • SPST-20): ${sPost.score}/100 คะแนน (${postLabel})`);
       if (sPre) {
         const diff = sPost.score - sPre.score;
         lines.push(
@@ -555,8 +554,8 @@ export function buildLineSummary(
         );
       }
     } else if (assess) {
-      const lvl = getSt20ShortLabel(assess.score, assess.safety);
-      lines.push(`🩺 ผลประเมินเครียด (ST-20): ${assess.score}/60 คะแนน (${lvl})`);
+      const lvl = getSpst20ShortLabel(assess.score, assess.safety);
+      lines.push(`🩺 ผลประเมินเครียด (SPST-20): ${assess.score}/100 คะแนน (${lvl})`);
     }
     if (resAssess) {
       lines.push(`🧪 ผลประเมินตามเกณฑ์งานวิจัย (5 ข้อ): ${resAssess.total}/25 คะแนน`);

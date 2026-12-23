@@ -82,18 +82,17 @@ export function HealingView({
 
   useEffect(() => {
     if (sleepSecondsLeft <= 0) return;
-    const id = window.setInterval(() => {
-      setSleepSecondsLeft((prev) => {
-        if (prev <= 1) {
-          soundEngine.stopAmbient();
-          setAmbientMode(null);
-          onToast('🌙', 'ครบเวลาผ่อนคลายแล้ว ขอให้นอนหลับฝันดีนะ');
-          return 0;
-        }
-        return prev - 1;
-      });
+    const id = window.setTimeout(() => {
+      if (sleepSecondsLeft <= 1) {
+        setSleepSecondsLeft(0);
+        soundEngine.stopAmbient();
+        setAmbientMode(null);
+        onToast('🌙', 'ครบเวลาผ่อนคลายแล้ว ขอให้นอนหลับฝันดีนะ');
+      } else {
+        setSleepSecondsLeft(sleepSecondsLeft - 1);
+      }
     }, 1000);
-    return () => window.clearInterval(id);
+    return () => window.clearTimeout(id);
   }, [sleepSecondsLeft, onToast]);
 
   if (!preRecord) {
@@ -206,19 +205,6 @@ export function HealingView({
         <p className="text-xs sm:text-sm text-ink-muted leading-relaxed">
           กิจกรรมที่ระบบแนะนำตามผล Pre-test (<strong>{tierMeta.thaiLabel}</strong>): เปิดแท็บที่เหมาะกับความต้องการของคุณให้อัตโนมัติแล้วค่ะ
         </p>
-
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-2xl bg-sky-50/70 border border-sky-200 p-3.5 text-xs">
-          <span className="text-sky-950">
-            <strong>📊 หลังพักใจเสร็จแล้ว:</strong> อย่าลืมประเมิน Post-test เพื่อติดตามผลเปรียบเทียบ Before &amp; After
-          </span>
-          <button
-            type="button"
-            onClick={() => onNavigate('assessment')}
-            className="shrink-0 min-h-[38px] px-3.5 py-1.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white font-display font-semibold text-xs transition"
-          >
-            ทำ Post-test หลังพักใจ
-          </button>
-        </div>
 
         <div className="flex gap-2 overflow-x-auto pb-1 pt-1">
           {[

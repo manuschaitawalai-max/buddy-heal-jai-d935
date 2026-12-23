@@ -11,7 +11,9 @@ interface EntryAuthGateProps {
     password: string;
     pdpaAccepted: boolean;
   }) => Promise<string | null>;
-  onSendPasswordReset: (email: string) => Promise<string | null>;
+  onSendPasswordReset: (
+    email: string
+  ) => Promise<{ ok: true; message: string } | { ok: false; error: string }>;
   onContinueAsGuest: () => void;
 }
 
@@ -40,9 +42,11 @@ export function EntryAuthGate({
     setInfoMsg(null);
 
     const trimmedEmail = email.trim().toLowerCase();
+    const trimmedUsername = username.trim();
+
     if (mode === 'reset') {
       if (!trimmedEmail) {
-        setErrorMsg('กรุณากรอกอีเมลวิทยาลัย @bcn.ac.th ของคุณค่ะ');
+        setErrorMsg('กรุณากรอกอีเมลวิทยาลัย @bcn.ac.th ที่เคยเข้าสู่ระบบไว้ค่ะ');
         return;
       }
       if (!isUniversityEmail(trimmedEmail)) {
@@ -51,13 +55,11 @@ export function EntryAuthGate({
       }
       setBusy(true);
       try {
-        const err = await onSendPasswordReset(trimmedEmail);
-        if (err) {
-          setErrorMsg(err);
+        const res = await onSendPasswordReset(trimmedEmail);
+        if (!res.ok) {
+          setErrorMsg(res.error);
         } else {
-          setInfoMsg(
-            `ส่งลิงก์ตั้งรหัสผ่านใหม่ไปที่ ${trimmedEmail} เรียบร้อยแล้ว กรุณาตรวจกล่องขาเข้า (Inbox) และโฟลเดอร์อีเมลขยะ (Junk/Spam) แล้วกดลิงก์เพื่อตั้งรหัสผ่านใหม่ค่ะ`
-          );
+          setInfoMsg(res.message);
         }
       } finally {
         setBusy(false);
@@ -65,7 +67,6 @@ export function EntryAuthGate({
       return;
     }
 
-    const trimmedUsername = username.trim();
     if (mode === 'register' && trimmedUsername.length < 3) {
       setErrorMsg('กรุณากรอกชื่อผู้ใช้งาน (Username) อย่างน้อย 3 ตัวอักษรค่ะ');
       return;
@@ -99,6 +100,7 @@ export function EntryAuthGate({
 
   const openResetMode = () => {
     setMode('reset');
+    setPassword('');
     setErrorMsg(null);
     setInfoMsg(null);
   };
@@ -133,7 +135,7 @@ export function EntryAuthGate({
               </p>
               <ol className="space-y-1.5 text-xs text-ink-muted leading-relaxed">
                 <li>1. สมัครสมาชิกตั้งชื่อผู้ใช้งาน (Username) และเข้าสู่ระบบด้วยอีเมล @bcn.ac.th (เข้าใช้งานได้ทุกเครื่อง) หรือเลือกเข้าใช้งานโดยไม่ล็อกอิน</li>
-                <li>2. ทำแบบประเมินความเครียด Pre-test (ST-20) ประจำวัน วันละ 1 ครั้ง</li>
+                <li>2. ทำแบบวัดความเครียด Pre-test (SPST-20) ประจำวัน วันละ 1 ครั้ง</li>
                 <li>3. เข้าสู่หน้าแรก Mind Space เพื่อรับกิจกรรมดูแลใจเฉพาะคุณ</li>
               </ol>
             </div>
@@ -218,10 +220,10 @@ export function EntryAuthGate({
               {mode === 'reset' && (
                 <div className="rounded-2xl bg-sky-50 border border-sky-200 p-3.5 text-xs text-sky-950 space-y-1">
                   <p className="font-display font-bold text-sky-900">
-                    รีเซ็ตรหัสผ่านบัญชี @bcn.ac.th
+                    ส่งลิงก์เปลี่ยนรหัสผ่านไปยังอีเมล @bcn.ac.th
                   </p>
                   <p className="text-ink-muted leading-relaxed">
-                    กรอกอีเมล @bcn.ac.th ที่คุณใช้สมัคร ระบบจะส่งลิงก์ตั้งรหัสผ่านใหม่ไปยังอีเมลของคุณทันทีค่ะ
+                    กรอกอีเมล @bcn.ac.th ที่เคยสมัครและเข้าสู่ระบบไว้ ระบบจะส่งลิงก์สำหรับเปลี่ยนรหัสผ่านไปยังอีเมลนั้นเท่านั้นค่ะ
                   </p>
                 </div>
               )}
@@ -297,7 +299,7 @@ export function EntryAuthGate({
                       minLength={isTypingGmailInLogin ? undefined : 6}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                      autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                       placeholder="กรอกรหัสผ่านอย่างน้อย 6 ตัวอักษร"
                       className="w-full min-h-[44px] rounded-2xl border border-slate-200 bg-pastelCream/50 px-3.5 py-2.5 pr-14 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-sky-300"
                     />
@@ -348,7 +350,7 @@ export function EntryAuthGate({
                 {busy
                   ? 'กำลังดำเนินการ...'
                   : mode === 'reset'
-                    ? 'ส่งลิงก์ตั้งรหัสผ่านใหม่ทางอีเมล'
+                    ? 'ส่งลิงก์เปลี่ยนรหัสผ่านไปที่อีเมล'
                     : mode === 'register'
                       ? 'สมัครสมาชิก (@bcn.ac.th) และไปทำ Pre-test'
                       : 'เข้าสู่ระบบและไปทำ Pre-test'}
@@ -360,6 +362,7 @@ export function EntryAuthGate({
                   disabled={busy}
                   onClick={() => {
                     setMode('login');
+                    setPassword('');
                     setErrorMsg(null);
                     setInfoMsg(null);
                   }}

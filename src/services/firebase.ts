@@ -621,6 +621,51 @@ export async function confirmPasswordResetFirebase(
   await confirmPasswordReset(auth, oobCode, newPassword);
 }
 
+function isEmailPasswordDisabledError(err: unknown): boolean {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  const msg =
+    typeof err === 'object' && err !== null && 'message' in err
+      ? String((err as { message?: unknown }).message || '')
+      : '';
+  return (
+    code === 'auth/operation-not-allowed' ||
+    code === 'auth/admin-restricted-operation' ||
+    code === 'auth/configuration-not-found' ||
+    msg.includes('PASSWORD_LOGIN_DISABLED') ||
+    msg.includes('OPERATION_NOT_ALLOWED') ||
+    msg.includes('CONFIGURATION_NOT_FOUND')
+  );
+}
+
+export async function checkEmailPasswordProviderEnabled(): Promise<'enabled' | 'disabled' | 'unknown'> {
+  try {
+    // Probes with RFC 2606 .invalid reserved domain (never touches real accounts or sends emails)
+    await signInWithEmailAndPassword(auth, 'provider-probe@example.invalid', 'probe-check-0000');
+    return 'enabled';
+  } catch (err) {
+    if (isEmailPasswordDisabledError(err)) {
+      return 'disabled';
+    }
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
+    if (
+      code === 'auth/invalid-credential' ||
+      code === 'auth/user-not-found' ||
+      code === 'auth/wrong-password' ||
+      code === 'auth/invalid-email' ||
+      code === 'auth/too-many-requests'
+    ) {
+      return 'enabled';
+    }
+    return 'unknown';
+  }
+}
+
 export async function signOutFirebase(): Promise<void> {
   await fbSignOut(auth);
 }
@@ -726,7 +771,7 @@ export async function ensureCloudUserProfile(uid: string, state: AppState): Prom
   const hasPost = Boolean(state.stressPost);
   const stressDiff =
     state.stressPre && state.stressPost
-      ? clampNum(state.stressPre.score - state.stressPost.score, -60, 60)
+      ? clampNum(state.stressPre.score - state.stressPost.score, -100, 100)
       : 0;
 
   const payloadBase = {
@@ -767,10 +812,10 @@ export async function ensureCloudUserProfile(uid: string, state: AppState): Prom
     latestMoodAt: clampNum(latestMood?.timestamp ?? 0, 0, Number.MAX_SAFE_INTEGER),
     moodCount: clampNum(moodCount, 0, 10000),
     moodAvgScore: clampNum(moodAvgScore, 0, 5),
-    preStressScore: hasPre ? clampNum(state.stressPre?.score, -1, 60) : -1,
+    preStressScore: hasPre ? clampNum(state.stressPre?.score, -1, 100) : -1,
     preStressTier: clampStr(state.stressPre?.tier || '', 20),
     preStressAt: clampNum(state.stressPre?.timestamp ?? 0, 0, Number.MAX_SAFE_INTEGER),
-    postStressScore: hasPost ? clampNum(state.stressPost?.score, -1, 60) : -1,
+    postStressScore: hasPost ? clampNum(state.stressPost?.score, -1, 100) : -1,
     postStressTier: clampStr(state.stressPost?.tier || '', 20),
     postStressAt: clampNum(state.stressPost?.timestamp ?? 0, 0, Number.MAX_SAFE_INTEGER),
     stressDiff,
@@ -942,10 +987,10 @@ export async function addStressLogToCloud(uid: string, rec: StressTestRecord): P
     await setDoc(doc(db, 'users', uid, 'stressLogs', docId), {
       ownerId: uid,
       phase: rec.phase,
-      score: clampNum(rec.score, 0, 60),
+      score: clampNum(rec.score, 0, 100),
       safety: clampNum(rec.safety, 0, 2),
       tier: rec.tier,
-      answers: (rec.answers || []).slice(0, 20).map((n) => clampNum(n, 0, 4)),
+      answers: (rec.answers || []).slice(0, 20).map((n) => clampNum(n, 0, 5)),
       needs: (rec.needs || []).slice(0, 6).map((n) => clampStr(n, 40)),
       timestamp: rec.timestamp,
       createdAt: serverTimestamp(),
@@ -1816,7 +1861,7 @@ export async function syncAppUserStatsToCloud(
   const hasPost = Boolean(state.stressPost);
   const stressDiff =
     state.stressPre && state.stressPost
-      ? clampNum(state.stressPre.score - state.stressPost.score, -60, 60)
+      ? clampNum(state.stressPre.score - state.stressPost.score, -100, 100)
       : 0;
   const { completedCount, skippedCount } = get21DayStats(state.challenge21);
   const latestFb = extra?.feedback || state.testFeedbacks[0];
@@ -1865,11 +1910,11 @@ export async function syncAppUserStatsToCloud(
       latestMoodAt: clampNum(latestMood?.timestamp ?? 0, 0, Number.MAX_SAFE_INTEGER),
       moodCount: clampNum(moodCount, 0, 10000),
       moodAvgScore: clampNum(moodAvgScore, 0, 5),
-      preStressScore: hasPre ? clampNum(state.stressPre?.score, -1, 60) : -1,
+      preStressScore: hasPre ? clampNum(state.stressPre?.score, -1, 100) : -1,
       preStressTier: clampStr(state.stressPre?.tier || '', 20),
       preStressSafety: clampNum(state.stressPre?.safety ?? 0, 0, 2),
       preStressAt: clampNum(state.stressPre?.timestamp ?? 0, 0, Number.MAX_SAFE_INTEGER),
-      postStressScore: hasPost ? clampNum(state.stressPost?.score, -1, 60) : -1,
+      postStressScore: hasPost ? clampNum(state.stressPost?.score, -1, 100) : -1,
       postStressTier: clampStr(state.stressPost?.tier || '', 20),
       postStressSafety: clampNum(state.stressPost?.safety ?? 0, 0, 2),
       postStressAt: clampNum(state.stressPost?.timestamp ?? 0, 0, Number.MAX_SAFE_INTEGER),
@@ -1927,7 +1972,7 @@ export async function syncAppAccountAnalyticsToCloud(state: AppState): Promise<v
   const hasPost = Boolean(state.stressPost);
   const stressDiff =
     state.stressPre && state.stressPost
-      ? clampNum(state.stressPre.score - state.stressPost.score, -60, 60)
+      ? clampNum(state.stressPre.score - state.stressPost.score, -100, 100)
       : 0;
   const { completedCount, skippedCount } = get21DayStats(state.challenge21);
   const normalizedCompletedGames = Array.from(
@@ -1958,7 +2003,7 @@ export async function syncAppAccountAnalyticsToCloud(state: AppState): Promise<v
 
   const recentStressLogs = (state.stressHistory || []).slice(0, 40).map((s) => ({
     phase: s.phase === 'post' ? 'post' : 'pre',
-    score: clampNum(s.score ?? 0, 0, 60),
+    score: clampNum(s.score ?? 0, 0, 100),
     safety: clampNum(s.safety ?? 0, 0, 2),
     tier:
       s.tier === 'normal' || s.tier === 'moderate' || s.tier === 'high'
@@ -2030,12 +2075,12 @@ export async function syncAppAccountAnalyticsToCloud(state: AppState): Promise<v
     },
     assessments: {
       lastStressTier: lastTier,
-      preStressScore: hasPre ? clampNum(state.stressPre?.score, -1, 60) : -1,
+      preStressScore: hasPre ? clampNum(state.stressPre?.score, -1, 100) : -1,
       preStressTier: clampStr(state.stressPre?.tier || '', 20),
       preStressSafety: clampNum(state.stressPre?.safety ?? 0, 0, 2),
       preStressAt: clampNum(state.stressPre?.timestamp ?? 0, 0, Number.MAX_SAFE_INTEGER),
       preStressAnswers: normalizeAnswers(state.stressPre?.answers),
-      postStressScore: hasPost ? clampNum(state.stressPost?.score, -1, 60) : -1,
+      postStressScore: hasPost ? clampNum(state.stressPost?.score, -1, 100) : -1,
       postStressTier: clampStr(state.stressPost?.tier || '', 20),
       postStressSafety: clampNum(state.stressPost?.safety ?? 0, 0, 2),
       postStressAt: clampNum(state.stressPost?.timestamp ?? 0, 0, Number.MAX_SAFE_INTEGER),
@@ -2160,6 +2205,7 @@ export interface RegisteredAppAccountRecord {
   usernameHash: string;
   displayName: string;
   passwordVerifier: string;
+  firebaseAuthSynced: boolean;
 }
 
 export type AppAccountLookupResult =
@@ -2185,6 +2231,7 @@ export async function checkRegisteredAppAccountInCloud(
         usernameHash: String(d.usernameHash || ''),
         displayName: String(d.displayName || ''),
         passwordVerifier: String(d.passwordVerifier || ''),
+        firebaseAuthSynced: d.firebaseAuthSynced === true,
       },
     };
   } catch (error) {
@@ -2293,6 +2340,93 @@ export async function verifyAppAccountLoginInCloud(
     return { status: 'wrong_password' };
   }
   return { status: 'ok', displayName: rec.displayName.trim() };
+}
+
+async function markAppAccountFirebaseAuthSynced(email: string): Promise<void> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!isUniversityEmail(cleanEmail)) return;
+  const accountHash = await sha256Hex(`bhj_acct_${cleanEmail}`);
+  try {
+    await updateDoc(doc(db, 'appAccounts', accountHash), {
+      firebaseAuthSynced: true,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-fatal: best-effort marker update
+  }
+}
+
+export async function ensureFirebaseEmailAuthAccount(input: {
+  email: string;
+  password: string;
+  displayName: string;
+}): Promise<'synced' | 'disabled' | 'failed'> {
+  const cleanEmail = input.email.trim().toLowerCase();
+  const cleanName = input.displayName.trim();
+  if (!isUniversityEmail(cleanEmail) || !input.password || input.password.length < 6) {
+    return 'failed';
+  }
+
+  try {
+    const cred = await createUserWithEmailAndPassword(auth, cleanEmail, input.password);
+    if (cleanName) {
+      void updateProfile(cred.user, { displayName: cleanName }).catch(() => {});
+    }
+    await markAppAccountFirebaseAuthSynced(cleanEmail);
+    return 'synced';
+  } catch (err) {
+    if (isEmailPasswordDisabledError(err)) {
+      return 'disabled';
+    }
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
+    if (code === 'auth/email-already-in-use') {
+      try {
+        await signInWithEmailAndPassword(auth, cleanEmail, input.password);
+        await markAppAccountFirebaseAuthSynced(cleanEmail);
+        return 'synced';
+      } catch {
+        return 'synced';
+      }
+    }
+    return 'failed';
+  }
+}
+
+export async function syncVerifiedPasswordToAppAccountInCloud(
+  email: string,
+  newPassword: string
+): Promise<boolean> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!isUniversityEmail(cleanEmail) || !newPassword || newPassword.length < 6) {
+    return false;
+  }
+  const currentUser = auth.currentUser;
+  if (!currentUser || (currentUser.email || '').trim().toLowerCase() !== cleanEmail) {
+    return false;
+  }
+  try {
+    await currentUser.reload();
+    await currentUser.getIdToken(true);
+  } catch {
+    // Continue with current token if reload fails
+  }
+  const [accountHash, newPasswordVerifier] = await Promise.all([
+    sha256Hex(`bhj_acct_${cleanEmail}`),
+    sha256Hex(`bhj_pwd_${cleanEmail}:${newPassword}`),
+  ]);
+  try {
+    await updateDoc(doc(db, 'appAccounts', accountHash), {
+      passwordVerifier: newPasswordVerifier,
+      firebaseAuthSynced: true,
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function serializeAppStateForCloudSync(state: AppState): string {

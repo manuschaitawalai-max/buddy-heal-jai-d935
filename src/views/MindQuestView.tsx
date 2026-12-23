@@ -44,6 +44,7 @@ interface MindQuestViewProps {
   onSkip21Day: (day: number) => void;
   onResetMonthly21Day: () => void;
   onCopySummary: (type: 'assessment') => void;
+  onOpenPostTest?: () => void;
   onToast: (emoji: string, text: string) => void;
 }
 
@@ -69,6 +70,7 @@ export function MindQuestView({
   onSkip21Day,
   onResetMonthly21Day,
   onCopySummary,
+  onOpenPostTest,
   onToast,
 }: MindQuestViewProps) {
   const preRecord = state.stressPre;
@@ -200,19 +202,17 @@ export function MindQuestView({
   // Game 5 timer interval
   useEffect(() => {
     if (!mq5Running) return;
-    const id = window.setInterval(() => {
-      setMq5TimerSec((prev) => {
-        if (prev <= 1) {
-          setMq5Running(false);
-          soundEngine.playTone(state.soundEnabled, 580, 'sine', 0.2);
-          onToast('💪', 'ครบเวลาท่านี้แล้ว กดขั้นตอนถัดไปได้เลย');
-          return 0;
-        }
-        return prev - 1;
-      });
+    if (mq5TimerSec <= 0) {
+      setMq5Running(false);
+      soundEngine.playTone(state.soundEnabled, 580, 'sine', 0.2);
+      onToast('💪', 'ครบเวลาท่านี้แล้ว กดขั้นตอนถัดไปได้เลย');
+      return;
+    }
+    const id = window.setTimeout(() => {
+      setMq5TimerSec((prev) => Math.max(0, prev - 1));
     }, 1000);
-    return () => window.clearInterval(id);
-  }, [mq5Running, state.soundEnabled, onToast]);
+    return () => window.clearTimeout(id);
+  }, [mq5Running, mq5TimerSec, state.soundEnabled, onToast]);
 
   // Pre-test Screening Gate
   if (!preRecord) {
@@ -376,21 +376,33 @@ export function MindQuestView({
   const selectedDayInfo = daysStatus[selectedDay];
   const isSelectedFutureLocked = selectedDay > maxAllowedDay;
 
-  const renderPostTestBanner = () => (
-    <div className="rounded-2xl bg-sky-50 border border-sky-200 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-      <div className="text-xs text-sky-950 min-w-0">
-        <strong>📈 วัดผลหลังทำกิจกรรม (Post-test):</strong>{' '}
-        ทำกิจกรรมผ่อนคลายเรียบร้อยแล้ว ลองประเมิน Post-test เพื่อดูเปรียบเทียบความเครียด Before &amp; After
+  const renderPostTestBanner = () => {
+    if (completedGamesCount < 6) return null;
+    const hasPostTest = Boolean(state.stressPost);
+    return (
+      <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div className="text-xs text-emerald-950 min-w-0">
+          <strong>🎉 พิชิตครบทั้ง 6 เกม Mind Quest แล้ว!</strong>{' '}
+          {hasPostTest
+            ? 'คุณบันทึกผล Post-test แล้ว สามารถเปิดดูผลเปรียบเทียบ Before & After หรือประเมินซ้ำได้ค่ะ'
+            : 'พร้อมทำแบบวัดความเครียด Post-test (SPST-20) เพื่อดูผลเปรียบเทียบ Before & After แล้วค่ะ'}
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            if (!hasPostTest && onOpenPostTest) {
+              onOpenPostTest();
+            } else {
+              onNavigate('assessment');
+            }
+          }}
+          className="shrink-0 min-h-[40px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-display font-semibold text-xs transition"
+        >
+          {hasPostTest ? '📊 ดูผลเปรียบเทียบ Before/After' : '📋 ทำ Post-test ตอนนี้'}
+        </button>
       </div>
-      <button
-        type="button"
-        onClick={() => onNavigate('assessment')}
-        className="shrink-0 min-h-[40px] px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-600 text-white font-display font-semibold text-xs transition"
-      >
-        📊 ทำ Post-test &amp; ดูผล Before/After
-      </button>
-    </div>
-  );
+    );
+  };
 
   return (
     <section className="animate-view space-y-6 w-full min-w-0">
@@ -434,7 +446,7 @@ export function MindQuestView({
             <span
               className={`text-xs font-display font-bold px-3 py-1 rounded-full border ${tierMeta.badgeClass}`}
             >
-              ผล Pre-test ST-20 ของคุณ: {tierMeta.badgeText} ({preRecord.score}/60)
+              ผล Pre-test SPST-20 ของคุณ: {tierMeta.badgeText} ({preRecord.score}/100)
             </span>
             <span className="text-xs font-display font-semibold text-sky-800">
               ⭐ เกมแนะนำอัตโนมัติ: เกมที่ {plan.recommendedMqGames.join(', ')}

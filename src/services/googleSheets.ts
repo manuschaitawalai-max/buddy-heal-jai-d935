@@ -15,7 +15,7 @@ import {
   isUniversityEmail,
   normalizeWeeklyQuestWeeks,
 } from '../utils/helpers';
-import { classifySt20Level, classifyStressTier } from '../utils/stressSegmentation';
+import { classifySpst20Level, classifyStressTier } from '../utils/stressSegmentation';
 
 // Kept as lightweight no-ops so existing view callers stay compatible.
 // Per requirement, backoffice analytics and Google Sheets strictly track
@@ -110,16 +110,15 @@ function fmtTs(ts: number | undefined | null): string {
 }
 
 function formatStressTierTh(tier: string): string {
-  if (tier === 'high') return 'ระดับสูง / เครียดมาก (30–60)';
-  if (tier === 'moderate') return 'เครียดสูงกว่าปกติเล็กน้อย–ปานกลาง (18–29)';
-  if (tier === 'normal') return 'ปกติ / ต่ำกว่าเกณฑ์ปกติ (0–17)';
+  if (tier === 'high') return 'ความเครียดระดับสูง–รุนแรง (42–100)';
+  if (tier === 'moderate') return 'ความเครียดระดับปานกลาง (24–41)';
+  if (tier === 'normal') return 'ความเครียดระดับน้อย (0–23)';
   return '-';
 }
 
-function formatSt20ScoreLevelTh(score: number, safety: number, fallbackTier: string): string {
+function formatSpst20ScoreLevelTh(score: number, safety: number, fallbackTier: string): string {
   if (score < 0) return formatStressTierTh(fallbackTier);
-  const lvl = classifySt20Level(score, safety);
-  if (lvl.id === 'severe') return `ระดับสูง / ${lvl.shortLabel} (${lvl.scoreRangeText})`;
+  const lvl = classifySpst20Level(score, safety);
   return `${lvl.shortLabel} (${lvl.scoreRangeText})`;
 }
 
@@ -334,8 +333,8 @@ export function buildMasterAnalyticsFromFirebase(
     ['วัน-เวลาที่ดึงข้อมูลล่าสุดจาก Firebase', fmtTs(snapshot.fetchedAt), 'ข้อมูลสดจาก Firestore (ไม่รวม Guest ที่ไม่ล็อกอิน)', 'Live Cloud Sync'],
     ['จำนวนบัญชีผู้ใช้งานที่ล็อกอินทั้งหมด', `${users.length} บัญชี`, `Gmail โดยตรง: ${gmailUsers} | @bcn.ac.th: ${bcnUsers} (ผูก Gmail ${gmailLinkedUsers}) | อีเมลอื่น: ${otherEmailUsers}`, 'นับเฉพาะผู้ที่สมัคร/ล็อกอินด้วยอีเมล'],
     ['บัญชีที่ยินยอม PDPA & จริยธรรมการวิจัย', `${pdpaAcceptedCount} / ${users.length}`, `คิดเป็น ${pdpaConsentRatePct}%`, 'ยืนยันก่อนเข้าใช้งาน'],
-    ['คะแนนความเครียด Pre-test (ST-20) เฉลี่ย', avgPreStress ?? '-', `จำนวนผู้ทำ Pre-test: ${preScores.length} บัญชี`, 'คะแนนเต็ม 60'],
-    ['คะแนนความเครียด Post-test (ST-20) เฉลี่ย', avgPostStress ?? '-', `จำนวนผู้ทำ Post-test: ${postScores.length} บัญชี`, 'คะแนนเต็ม 60'],
+    ['คะแนนความเครียด Pre-test (SPST-20) เฉลี่ย', avgPreStress ?? '-', `จำนวนผู้ทำ Pre-test: ${preScores.length} บัญชี`, 'คะแนนเต็ม 100'],
+    ['คะแนนความเครียด Post-test (SPST-20) เฉลี่ย', avgPostStress ?? '-', `จำนวนผู้ทำ Post-test: ${postScores.length} บัญชี`, 'คะแนนเต็ม 100'],
     ['ผลต่างความเครียด (Pre - Post) เฉลี่ย', avgStressReduction !== null ? `${avgStressReduction > 0 ? 'ลดลง ' : ''}${avgStressReduction}` : '-', `คู่ที่มีทั้ง Pre & Post: ${pairedReductions.length} บัญชี`, 'ค่าบวก = ความเครียดลดลง'],
     ['จำนวนบัญชีที่มีความเครียดระดับสูง', `${highRiskCount} บัญชี`, 'รวม Pre, Post หรือสถานะล่าสุดที่อยู่ระดับสูง', 'กลุ่มเฝ้าระวัง / ส่งต่อดูแล'],
     ['แบบประเมินที่ 2 ก่อน → หลัง เฉลี่ย (/60)', `${avgA2Pre ?? '-'} → ${avgA2Post ?? '-'}`, `ทำก่อน ${a2PreTotals.length} บัญชี | ทำหลัง ${a2PostTotals.length} บัญชี`, 'ความรู้และทักษะการจัดการความเครียด'],
@@ -396,7 +395,7 @@ export function buildMasterAnalyticsFromFirebase(
   const tabAssessments: AnalyticsSheetTab = {
     key: 'assessments',
     title: 'ผลประเมินครบชุด_Assessments',
-    description: 'คะแนนและคำตอบรายข้อครบทุกชุด (ST-20 Pre/Post 20 ข้อ, แบบประเมิน 2 ก่อน/หลัง 12 ข้อ, แบบประเมิน 3 8 ข้อ, วิจัย 5 ข้อ)',
+    description: 'คะแนนและคำตอบรายข้อครบทุกชุด (SPST-20 Pre/Post 20 ข้อ, แบบประเมิน 2 ก่อน/หลัง 12 ข้อ, แบบประเมิน 3 8 ข้อ, วิจัย 5 ข้อ)',
     headers: ASSESSMENTS_SHEET_HEADERS,
     rows: users.map((u, idx) => buildAssessmentsSheetRow(u, idx + 1)),
   };
@@ -414,7 +413,7 @@ export function buildMasterAnalyticsFromFirebase(
   const tabStressLogs: AnalyticsSheetTab = {
     key: 'stressLogs',
     title: 'ประวัติความเครียด_StressLogs',
-    description: 'ประวัติการทำแบบประเมินความเครียด ST-20 กรมสุขภาพจิต รายครั้ง (Pre-test & Post-test) พร้อมคำตอบครบทั้ง 20 ข้อ',
+    description: 'ประวัติการทำแบบวัดความเครียด SPST-20 กรมสุขภาพจิต รายครั้ง (Pre-test & Post-test) พร้อมคำตอบครบทั้ง 20 ข้อ',
     headers: STRESS_LOGS_SHEET_HEADERS,
     rows: stressLogs.map((s, idx) => buildStressLogsSheetRow(s, idx + 1)),
   };
@@ -1568,9 +1567,9 @@ const USERS_SHEET_HEADERS = [
   'ความสดใสล่าสุด (1-5)',
   'ความสดใสเฉลี่ย (1-5)',
   'จำนวนเช็กอินอารมณ์',
-  'ระดับความเครียดล่าสุด (ST-20)',
-  'Pre-test ST-20 (/60)',
-  'Post-test ST-20 (/60)',
+  'ระดับความเครียดล่าสุด (SPST-20)',
+  'Pre-test SPST-20 (/100)',
+  'Post-test SPST-20 (/100)',
   'ผลต่างความเครียด (Pre - Post)',
   'Mind Quest (เกม/ด่าน)',
   '21-Day Challenge (วัน)',
@@ -1587,18 +1586,18 @@ const ASSESSMENTS_SHEET_HEADERS = [
   'ชื่อผู้ใช้งาน (Username)',
   'อีเมล (Email / Gmail)',
   'ประเภทบัญชี',
-  'วัน-เวลา Pre ST-20',
-  'คะแนน Pre (/60)',
+  'วัน-เวลา Pre SPST-20',
+  'คะแนน Pre (/100)',
   'คัดกรองความปลอดภัย Pre (0-2)',
-  'ระดับความเครียด Pre (ST-20)',
-  'คำตอบ Pre ST-20 (20 ข้อ)',
-  'วัน-เวลา Post ST-20',
-  'คะแนน Post (/60)',
+  'ระดับความเครียด Pre (SPST-20)',
+  'คำตอบ Pre SPST-20 (20 ข้อ)',
+  'วัน-เวลา Post SPST-20',
+  'คะแนน Post (/100)',
   'คัดกรองความปลอดภัย Post (0-2)',
-  'ระดับความเครียด Post (ST-20)',
-  'คำตอบ Post ST-20 (20 ข้อ)',
+  'ระดับความเครียด Post (SPST-20)',
+  'คำตอบ Post SPST-20 (20 ข้อ)',
   'ผลต่างความเครียด (Pre - Post)',
-  'การแปลผล ST-20',
+  'การแปลผล SPST-20',
   'แบบประเมิน 2 ก่อน (รวม/60)',
   'แบบประเมิน 2 ก่อน (เฉลี่ย)',
   'คำตอบแบบประเมิน 2 ก่อน (12 ข้อ)',
@@ -1634,9 +1633,9 @@ const STRESS_LOGS_SHEET_HEADERS = [
   'อีเมล (Email / Gmail)',
   'ประเภทบัญชี',
   'ระยะการทดสอบ',
-  'คะแนน ST-20 (/60)',
+  'คะแนน SPST-20 (/100)',
   'คะแนนคัดกรองความปลอดภัย (0-2)',
-  'ระดับความเครียด (ST-20)',
+  'ระดับความเครียด (SPST-20)',
   'ความต้องการดูแลใจ (Needs)',
   'คำตอบ 20 ข้อ',
 ];
@@ -1696,9 +1695,9 @@ function buildUsersSheetRow(u: BackofficeUserRecord, rowNum: number | string): S
     u.moodAvgScore > 0 ? u.moodAvgScore : '-',
     u.moodCount,
     u.postStressScore >= 0
-      ? formatSt20ScoreLevelTh(u.postStressScore, u.postStressSafety, u.lastStressTier)
+      ? formatSpst20ScoreLevelTh(u.postStressScore, u.postStressSafety, u.lastStressTier)
       : u.preStressScore >= 0
-        ? formatSt20ScoreLevelTh(u.preStressScore, u.preStressSafety, u.lastStressTier)
+        ? formatSpst20ScoreLevelTh(u.preStressScore, u.preStressSafety, u.lastStressTier)
         : formatStressTierTh(u.lastStressTier),
     u.preStressScore >= 0 ? u.preStressScore : '-',
     u.postStressScore >= 0 ? u.postStressScore : '-',
@@ -1728,12 +1727,12 @@ function buildAssessmentsSheetRow(
     fmtTs(u.preStressAt),
     u.preStressScore >= 0 ? u.preStressScore : '-',
     u.preStressScore >= 0 ? u.preStressSafety : '-',
-    formatSt20ScoreLevelTh(u.preStressScore, u.preStressSafety, u.preStressTier),
+    formatSpst20ScoreLevelTh(u.preStressScore, u.preStressSafety, u.preStressTier),
     formatAnswersList(u.preStressAnswers),
     fmtTs(u.postStressAt),
     u.postStressScore >= 0 ? u.postStressScore : '-',
     u.postStressScore >= 0 ? u.postStressSafety : '-',
-    formatSt20ScoreLevelTh(u.postStressScore, u.postStressSafety, u.postStressTier),
+    formatSpst20ScoreLevelTh(u.postStressScore, u.postStressSafety, u.postStressTier),
     formatAnswersList(u.postStressAnswers),
     u.preStressScore >= 0 && u.postStressScore >= 0 ? u.stressDiff : '-',
     formatDiffText(u.preStressScore, u.postStressScore),
@@ -1781,7 +1780,7 @@ function buildStressLogsSheetRow(
     s.phase === 'pre' ? 'Pre-test (ก่อนทำกิจกรรม)' : 'Post-test (หลังทำกิจกรรม)',
     s.score,
     s.safety,
-    formatSt20ScoreLevelTh(s.score, s.safety, s.tier),
+    formatSpst20ScoreLevelTh(s.score, s.safety, s.tier),
     s.needs.length > 0 ? s.needs.join(', ') : '-',
     formatAnswersList(s.answers),
   ];
@@ -2478,8 +2477,8 @@ function recalculateFullOverview_(ss, updatedAtText, syncModeLabel) {
     ['วัน-เวลาที่อัปเดตอัตโนมัติล่าสุด', String(updatedAtText || fmtThaiNow_()), String(syncModeLabel || 'อัปเดตอัตโนมัติผ่าน Google Apps Script'), 'Auto-Sync 24/7'],
     ['จำนวนบัญชีผู้ใช้งานที่ล็อกอินทั้งหมด', totalUsers + ' บัญชี', 'Gmail โดยตรง: ' + gmailUsers + ' | @bcn.ac.th: ' + bcnUsers + ' (ผูก Gmail ' + gmailLinkedUsers + ') | อีเมลอื่น: ' + otherEmailUsers, 'นับเฉพาะผู้ที่สมัคร/ล็อกอินด้วยอีเมล'],
     ['บัญชีที่ยินยอม PDPA & จริยธรรมการวิจัย', pdpaAcceptedCount + ' / ' + totalUsers, 'คิดเป็น ' + pdpaPct + '%', 'ยืนยันก่อนเข้าใช้งาน'],
-    ['คะแนนความเครียด Pre-test (ST-20) เฉลี่ย', avgPreStress !== null ? avgPreStress : '-', 'จำนวนผู้ทำ Pre-test: ' + preScores.length + ' บัญชี', 'คะแนนเต็ม 60'],
-    ['คะแนนความเครียด Post-test (ST-20) เฉลี่ย', avgPostStress !== null ? avgPostStress : '-', 'จำนวนผู้ทำ Post-test: ' + postScores.length + ' บัญชี', 'คะแนนเต็ม 60'],
+    ['คะแนนความเครียด Pre-test (SPST-20) เฉลี่ย', avgPreStress !== null ? avgPreStress : '-', 'จำนวนผู้ทำ Pre-test: ' + preScores.length + ' บัญชี', 'คะแนนเต็ม 100'],
+    ['คะแนนความเครียด Post-test (SPST-20) เฉลี่ย', avgPostStress !== null ? avgPostStress : '-', 'จำนวนผู้ทำ Post-test: ' + postScores.length + ' บัญชี', 'คะแนนเต็ม 100'],
     ['ผลต่างความเครียด (Pre - Post) เฉลี่ย', avgStressReduction !== null ? (avgStressReduction > 0 ? 'ลดลง ' : '') + avgStressReduction : '-', 'คู่ที่มีทั้ง Pre & Post: ' + pairedReductions.length + ' บัญชี', 'ค่าบวก = ความเครียดลดลง'],
     ['จำนวนบัญชีที่มีความเครียดระดับสูง', highRiskCount + ' บัญชี', 'รวมผู้ที่อยู่ระดับสูงล่าสุด', 'กลุ่มเฝ้าระวัง / ส่งต่อดูแล'],
     ['แบบประเมินที่ 2 ก่อน → หลัง เฉลี่ย (/60)', (avgA2Pre !== null ? avgA2Pre : '-') + ' → ' + (avgA2Post !== null ? avgA2Post : '-'), 'ทำก่อน ' + a2PreTotals.length + ' บัญชี | ทำหลัง ' + a2PostTotals.length + ' บัญชี', 'ความรู้และทักษะการจัดการความเครียด'],

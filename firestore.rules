@@ -188,13 +188,13 @@ service cloud.firestore {
         (!('latestMoodAt' in data) || (data.latestMoodAt is number && data.latestMoodAt >= 0)) &&
         (!('moodCount' in data) || (data.moodCount is number && data.moodCount >= 0 && data.moodCount <= 10000)) &&
         (!('moodAvgScore' in data) || (data.moodAvgScore is number && data.moodAvgScore >= 0 && data.moodAvgScore <= 5)) &&
-        (!('preStressScore' in data) || (data.preStressScore is number && data.preStressScore >= -1 && data.preStressScore <= 60)) &&
+        (!('preStressScore' in data) || (data.preStressScore is number && data.preStressScore >= -1 && data.preStressScore <= 100)) &&
         (!('preStressTier' in data) || isValidBoundedString(data.preStressTier, 0, 20)) &&
         (!('preStressAt' in data) || (data.preStressAt is number && data.preStressAt >= 0)) &&
-        (!('postStressScore' in data) || (data.postStressScore is number && data.postStressScore >= -1 && data.postStressScore <= 60)) &&
+        (!('postStressScore' in data) || (data.postStressScore is number && data.postStressScore >= -1 && data.postStressScore <= 100)) &&
         (!('postStressTier' in data) || isValidBoundedString(data.postStressTier, 0, 20)) &&
         (!('postStressAt' in data) || (data.postStressAt is number && data.postStressAt >= 0)) &&
-        (!('stressDiff' in data) || (data.stressDiff is number && data.stressDiff >= -60 && data.stressDiff <= 60)) &&
+        (!('stressDiff' in data) || (data.stressDiff is number && data.stressDiff >= -100 && data.stressDiff <= 100)) &&
         (!('a2PreTotal' in data) || (data.a2PreTotal is number && data.a2PreTotal >= 0 && data.a2PreTotal <= 100)) &&
         (!('a2PostTotal' in data) || (data.a2PostTotal is number && data.a2PostTotal >= 0 && data.a2PostTotal <= 100)) &&
         (!('a3Total' in data) || (data.a3Total is number && data.a3Total >= 0 && data.a3Total <= 100)) &&
@@ -294,7 +294,7 @@ service cloud.firestore {
         data.ownerId == userId &&
         isValidId(data.ownerId) &&
         data.phase in ['pre', 'post'] &&
-        data.score is number && data.score >= 0 && data.score <= 60 &&
+        data.score is number && data.score >= 0 && data.score <= 100 &&
         data.safety is number && data.safety >= 0 && data.safety <= 2 &&
         data.tier in ['normal', 'moderate', 'high'] &&
         isValidAnswersList(data.answers) &&
@@ -433,15 +433,15 @@ service cloud.firestore {
         (!('latestMoodAt' in data) || (data.latestMoodAt is number && data.latestMoodAt >= 0)) &&
         data.moodCount is number && data.moodCount >= 0 && data.moodCount <= 10000 &&
         data.moodAvgScore is number && data.moodAvgScore >= 0 && data.moodAvgScore <= 5 &&
-        data.preStressScore is number && data.preStressScore >= -1 && data.preStressScore <= 60 &&
+        data.preStressScore is number && data.preStressScore >= -1 && data.preStressScore <= 100 &&
         (!('preStressTier' in data) || isValidBoundedString(data.preStressTier, 0, 20)) &&
         (!('preStressSafety' in data) || (data.preStressSafety is number && data.preStressSafety >= 0 && data.preStressSafety <= 2)) &&
         (!('preStressAt' in data) || (data.preStressAt is number && data.preStressAt >= 0)) &&
-        data.postStressScore is number && data.postStressScore >= -1 && data.postStressScore <= 60 &&
+        data.postStressScore is number && data.postStressScore >= -1 && data.postStressScore <= 100 &&
         (!('postStressTier' in data) || isValidBoundedString(data.postStressTier, 0, 20)) &&
         (!('postStressSafety' in data) || (data.postStressSafety is number && data.postStressSafety >= 0 && data.postStressSafety <= 2)) &&
         (!('postStressAt' in data) || (data.postStressAt is number && data.postStressAt >= 0)) &&
-        data.stressDiff is number && data.stressDiff >= -60 && data.stressDiff <= 60 &&
+        data.stressDiff is number && data.stressDiff >= -100 && data.stressDiff <= 100 &&
         (!('a2PreTotal' in data) || (data.a2PreTotal is number && data.a2PreTotal >= 0 && data.a2PreTotal <= 100)) &&
         (!('a2PostTotal' in data) || (data.a2PostTotal is number && data.a2PostTotal >= 0 && data.a2PostTotal <= 100)) &&
         (!('a3Total' in data) || (data.a3Total is number && data.a3Total >= 0 && data.a3Total <= 100)) &&
@@ -463,9 +463,16 @@ service cloud.firestore {
         data.createdAt == request.time;
     }
 
+    function isAppAccountEmailOwner(accountHash) {
+      return request.auth != null &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower().matches('^[a-z0-9._%+-]+@bcn\\.ac\\.th$') &&
+        hashing.sha256(('bhj_acct_' + request.auth.token.email.lower()).toUtf8()).toHexString().lower() == accountHash;
+    }
+
     function isValidAppAccountEntry(data, accountHash) {
       return data.keys().hasAll(['accountHash', 'usernameHash', 'displayName', 'passwordVerifier', 'createdAt']) &&
-        data.keys().hasOnly(['accountHash', 'usernameHash', 'displayName', 'passwordVerifier', 'createdAt']) &&
+        data.keys().hasOnly(['accountHash', 'usernameHash', 'displayName', 'passwordVerifier', 'firebaseAuthSynced', 'createdAt', 'updatedAt']) &&
         data.accountHash == accountHash &&
         isValidBoundedString(data.accountHash, 64, 64) &&
         data.accountHash.matches('^[a-f0-9]{64}$') &&
@@ -475,7 +482,9 @@ service cloud.firestore {
         isValidBoundedString(data.displayName, 3, 40) &&
         isValidBoundedString(data.passwordVerifier, 64, 64) &&
         data.passwordVerifier.matches('^[a-f0-9]{64}$') &&
-        data.createdAt == request.time;
+        (!('firebaseAuthSynced' in data) || data.firebaseAuthSynced is bool) &&
+        data.createdAt is timestamp &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
     function isValidAppGmailLink(data, gmailHash) {
@@ -605,17 +614,17 @@ service cloud.firestore {
 
     function isValidAnalyticsStressPart(m) {
       return m.lastStressTier in ['normal', 'moderate', 'high', ''] &&
-        m.preStressScore is number && m.preStressScore >= -1 && m.preStressScore <= 60 &&
+        m.preStressScore is number && m.preStressScore >= -1 && m.preStressScore <= 100 &&
         isValidBoundedString(m.preStressTier, 0, 20) &&
         m.preStressSafety is number && m.preStressSafety >= 0 && m.preStressSafety <= 2 &&
         m.preStressAt is number && m.preStressAt >= 0 &&
         isValidOptionalAnswersList(m.preStressAnswers) &&
-        m.postStressScore is number && m.postStressScore >= -1 && m.postStressScore <= 60 &&
+        m.postStressScore is number && m.postStressScore >= -1 && m.postStressScore <= 100 &&
         isValidBoundedString(m.postStressTier, 0, 20) &&
         m.postStressSafety is number && m.postStressSafety >= 0 && m.postStressSafety <= 2 &&
         m.postStressAt is number && m.postStressAt >= 0 &&
         isValidOptionalAnswersList(m.postStressAnswers) &&
-        m.stressDiff is number && m.stressDiff >= -60 && m.stressDiff <= 60;
+        m.stressDiff is number && m.stressDiff >= -100 && m.stressDiff <= 100;
     }
 
     function isValidAnalyticsResearchPart(m) {
@@ -810,15 +819,32 @@ service cloud.firestore {
       allow delete: if isValidId(usernameHash) && isAdmin();
     }
 
-    // Non-PII registered @bcn.ac.th account verification records (requires registration + Username first)
+    // Non-PII registered @bcn.ac.th account verification records (requires registration + Username first; password changes require verified Firebase Auth email ownership)
     match /appAccounts/{accountHash} {
       allow get: if isValidId(accountHash) && accountHash.matches('^[a-f0-9]{64}$');
       allow list: if false;
       allow create: if isValidId(accountHash) &&
         accountHash.matches('^[a-f0-9]{64}$') &&
         isValidAppAccountEntry(incoming(), accountHash) &&
+        incoming().createdAt == request.time &&
+        (!('updatedAt' in incoming()) || incoming().updatedAt == request.time) &&
         existsAfter(/databases/$(database)/documents/appUsernames/$(incoming().usernameHash));
-      allow update: if false;
+      allow update: if isValidId(accountHash) &&
+        accountHash.matches('^[a-f0-9]{64}$') &&
+        isValidAppAccountEntry(incoming(), accountHash) &&
+        incoming().accountHash == existing().accountHash &&
+        incoming().usernameHash == existing().usernameHash &&
+        incoming().displayName == existing().displayName &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (isAppAccountEmailOwner(accountHash) &&
+            request.auth.token.email_verified == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['passwordVerifier', 'firebaseAuthSynced', 'updatedAt'])) ||
+          (isAppAccountEmailOwner(accountHash) &&
+            incoming().firebaseAuthSynced == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['firebaseAuthSynced', 'updatedAt']))
+        );
       allow delete: if isValidId(accountHash) && isAdmin();
     }
 

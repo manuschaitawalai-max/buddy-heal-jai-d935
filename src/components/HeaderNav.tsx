@@ -1,6 +1,5 @@
 import type { StudentProfile, SyncState, ViewName } from '../types/app';
 import { DEFAULT_STUDENT_NAME, isDefaultPlaceholderName } from '../utils/helpers';
-import { HeaderNurseCloudSvg } from './MascotSvg';
 
 interface HeaderNavProps {
   currentView: ViewName;
@@ -32,7 +31,7 @@ const MOBILE_SCROLL_NAV: { view: ViewName; emoji: string; label: string }[] = [
   { view: 'mindquest', emoji: '🏅', label: 'Mind Quest' },
   { view: 'games', emoji: '🎮', label: 'เกมผ่อนคลาย' },
   { view: 'healing', emoji: '🌿', label: 'มุมฮีลใจ' },
-  { view: 'progress', emoji: '📊', label: 'สุขภาพใจ & PDPA' },
+  { view: 'progress', emoji: '📊', label: 'สุขภาพใจ' },
 ];
 
 const MOBILE_BOTTOM_NAV: { view: ViewName; emoji: string; label: string }[] = [
@@ -77,27 +76,34 @@ export function HeaderNav({
           <button
             type="button"
             onClick={() => onNavigate('home')}
-            className="flex items-center gap-2 text-left group focus:outline-none min-w-0 flex-1 lg:flex-none"
+            className="flex items-center gap-1.5 sm:gap-2 text-left group focus:outline-none min-w-0 flex-1 lg:flex-none"
           >
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-gradient-to-br from-sky-200 via-pink-100 to-emerald-100 flex items-center justify-center shadow-sm border border-white group-hover:scale-105 transition shrink-0">
-              <HeaderNurseCloudSvg className="w-7 h-7 sm:w-8 sm:h-8" />
+            <div className="w-11 h-11 sm:w-12 sm:h-12 p-1 rounded-full overflow-hidden bg-white flex items-center justify-center shadow-sm border border-sky-100 group-hover:scale-105 transition shrink-0">
+              <img
+                src="/assets/aistudio/S__55607395_d10977cd.jpg"
+                alt="ตราวิทยาลัยพยาบาลบรมราชชนนี กรุงเทพ"
+                className="w-full h-full object-contain rounded-full"
+              />
             </div>
             <div className="min-w-0">
               <span className="font-display font-bold text-xs sm:text-base text-ink tracking-tight block leading-tight truncate">
                 Mind Space
               </span>
               <div className="flex items-center gap-1.5 min-w-0 mt-0.5">
-                <span className="text-[11px] font-display font-semibold text-sky-800 truncate max-w-[140px] sm:max-w-[220px]">
+                <span className="text-[11px] font-display font-semibold text-sky-800 truncate max-w-[140px] sm:max-w-[200px] lg:max-w-[165px] xl:max-w-[210px] leading-tight">
                   {student.loggedIn
                     ? `👤 ${displayHandle}`
                     : 'ป้องกันและเยียวยาความเครียด • 21 วัน'}
                 </span>
                 <span
-                  className={`hidden sm:inline-block text-[10px] font-display px-2 py-0.5 rounded-full border whitespace-nowrap truncate max-w-[160px] ${syncBadgeClass}`}
+                  className={`hidden sm:inline-block lg:hidden xl:inline-block text-[10px] font-display px-2 py-0.5 rounded-full border whitespace-nowrap truncate max-w-[140px] ${syncBadgeClass}`}
                 >
                   {syncMessage}
                 </span>
               </div>
+              <span className="block text-[10px] font-display font-medium text-ink-muted leading-tight truncate mt-0.5">
+                วิทยาลัยพยาบาลบรมราชชนนี กรุงเทพ
+              </span>
             </div>
           </button>
 

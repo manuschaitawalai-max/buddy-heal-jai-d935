@@ -23,7 +23,9 @@ interface AuthModalProps {
   }) => Promise<string | null>;
   onResendVerification: () => Promise<string | null>;
   onRefreshVerification: () => Promise<string | null>;
-  onSendPasswordReset: (email: string) => Promise<string | null>;
+  onSendPasswordReset: (
+    email: string
+  ) => Promise<{ ok: true; message: string } | { ok: false; error: string }>;
   onLogout: () => Promise<void>;
 }
 
@@ -83,9 +85,11 @@ export function AuthModal({
     setInfoMsg(null);
 
     const trimmedEmail = email.trim().toLowerCase();
+    const trimmedUsername = username.trim();
+
     if (!student.loggedIn && mode === 'reset') {
       if (!trimmedEmail) {
-        setErrorMsg('กรุณากรอกอีเมล @bcn.ac.th ของคุณค่ะ');
+        setErrorMsg('กรุณากรอกอีเมล @bcn.ac.th ที่เคยเข้าสู่ระบบไว้ค่ะ');
         return;
       }
       if (!isUniversityEmail(trimmedEmail)) {
@@ -94,13 +98,11 @@ export function AuthModal({
       }
       setBusy(true);
       try {
-        const err = await onSendPasswordReset(trimmedEmail);
-        if (err) {
-          setErrorMsg(err);
+        const res = await onSendPasswordReset(trimmedEmail);
+        if (!res.ok) {
+          setErrorMsg(res.error);
         } else {
-          setInfoMsg(
-            `📬 ส่งลิงก์ตั้งรหัสผ่านใหม่ไปที่ ${trimmedEmail} เรียบร้อยแล้ว กรุณาตรวจกล่องขาเข้าและจดหมายขยะ (Junk/Spam) แล้วกดลิงก์เพื่อตั้งรหัสผ่านใหม่ค่ะ`
-          );
+          setInfoMsg(res.message);
         }
       } finally {
         setBusy(false);
@@ -108,7 +110,6 @@ export function AuthModal({
       return;
     }
 
-    const trimmedUsername = username.trim();
     if (!student.loggedIn && mode === 'register' && trimmedUsername.length < 3) {
       setErrorMsg('กรุณากรอกชื่อผู้ใช้งาน (Username) อย่างน้อย 3 ตัวอักษรค่ะ');
       return;
@@ -174,6 +175,7 @@ export function AuthModal({
 
   const openResetMode = () => {
     setMode('reset');
+    setPassword('');
     setErrorMsg(null);
     setInfoMsg(null);
   };
@@ -343,10 +345,10 @@ export function AuthModal({
               {mode === 'reset' && (
                 <div className="rounded-2xl bg-sky-50 border border-sky-200 p-3.5 text-xs text-sky-950 space-y-1">
                   <p className="font-display font-bold text-sky-900">
-                    🔐 รีเซ็ตรหัสผ่านบัญชี @bcn.ac.th
+                    📬 ส่งลิงก์เปลี่ยนรหัสผ่านไปยังอีเมล @bcn.ac.th
                   </p>
                   <p className="text-ink-muted leading-relaxed">
-                    กรอกอีเมล @bcn.ac.th ที่ใช้สมัคร ระบบจะส่งลิงก์ตั้งรหัสผ่านใหม่ไปยังอีเมลของคุณทันทีค่ะ
+                    กรอกอีเมล @bcn.ac.th ที่เคยสมัครและเข้าสู่ระบบไว้ ระบบจะส่งลิงก์สำหรับเปลี่ยนรหัสผ่านไปยังอีเมลนั้นเท่านั้นค่ะ
                   </p>
                 </div>
               )}
@@ -422,7 +424,7 @@ export function AuthModal({
                       minLength={isTypingGmailInLogin ? undefined : 6}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                      autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                       placeholder="กรอกรหัสผ่านอย่างน้อย 6 ตัวอักษร"
                       className="w-full rounded-2xl border border-slate-200 bg-pastelCream/50 px-3.5 py-2.5 pr-12 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-sky-300"
                     />
@@ -488,7 +490,7 @@ export function AuthModal({
                 {busy
                   ? '⏳ กำลังดำเนินการ...'
                   : mode === 'reset'
-                    ? '📬 ส่งลิงก์ตั้งรหัสผ่านใหม่'
+                    ? '📬 ส่งลิงก์เปลี่ยนรหัสผ่านไปที่อีเมล'
                     : mode === 'register'
                       ? '✨ สมัครสมาชิก (@bcn.ac.th)'
                       : '🔑 เข้าสู่ระบบ'}
@@ -502,6 +504,7 @@ export function AuthModal({
               disabled={busy}
               onClick={() => {
                 setMode('login');
+                setPassword('');
                 setErrorMsg(null);
                 setInfoMsg(null);
               }}

@@ -760,7 +760,11 @@
           "maxLength": 64,
           "pattern": "^[a-f0-9]{64}$"
         },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "firebaseAuthSynced": {
+          "type": "boolean"
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["accountHash", "usernameHash", "displayName", "passwordVerifier", "createdAt"]
     },
@@ -902,7 +906,7 @@
         },
         "assessments": {
           "type": "object",
-          "description": "Pre/Post ST-20 stress scores (0-60), tiers, safety, 20-item answers, Assessment 2 Pre/Post, Assessment 3, and Research 5-item results."
+          "description": "Pre/Post SPST-20 stress scores (0-100), tiers, safety, 20-item answers, Assessment 2 Pre/Post, Assessment 3, and Research 5-item results."
         },
         "moodSummary": {
           "type": "object",

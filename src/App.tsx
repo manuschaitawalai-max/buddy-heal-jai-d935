@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AuthModal } from './components/AuthModal';
 import { EntryAuthGate } from './components/EntryAuthGate';
 import { HeaderNav } from './components/HeaderNav';
+import { StressPostTestModal } from './components/StressPostTestModal';
 import { StressPreTestGate } from './components/StressPreTestGate';
 import { Toast } from './components/Toast';
 import { MOOD_META } from './data/content';
@@ -11,18 +12,17 @@ import {
   addMoodToCloud,
   addReferralToCloud,
   addStressLogToCloud,
-  addTestFeedbackToCloud,
   auth,
+  checkEmailPasswordProviderEnabled,
   checkLinkedGmailExistsInCloud,
   checkRegisteredAppAccountInCloud,
   clearActiveAccountBackupSession,
   clearChallengeDaysInCloud,
   clearCloudUserData,
   confirmPasswordResetFirebase,
-  deleteCloudAccountCompletely,
   deleteJournalFromCloud,
   ensureCloudUserProfile,
-  getRegisteredAppAccountInCloud,
+  ensureFirebaseEmailAuthAccount,
   hasAdminRedirectPending,
   isAppEmailUser,
   loadActiveAccountBackupFromCloud,
@@ -44,6 +44,7 @@ import {
   syncAppAccountAnalyticsToCloud,
   syncAppUserStatsToCloud,
   syncMissingSubcollectionsToCloud,
+  syncVerifiedPasswordToAppAccountInCloud,
   testFirestoreConnection,
   verifyAndLoadAppAccountInCloud,
   verifyPasswordResetCodeFirebase,
@@ -67,8 +68,6 @@ import {
 import type {
   AffirmationItem,
   AppState,
-  Assessment2Record,
-  Assessment3Result,
   ChallengeDayInfo,
   JournalEntry,
   MoodEntry,
@@ -221,6 +220,7 @@ export default function App() {
   const [currentView, setCurrentView] = useState<ViewName>('home');
   const [guestEntryDate, setGuestEntryDate] = useState<string>(() => readGuestEntryDate());
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [postTestModalOpen, setPostTestModalOpen] = useState(false);
   const [resetOobCode, setResetOobCode] = useState('');
   const [resetAccountEmail, setResetAccountEmail] = useState('');
   const [resetVerifyError, setResetVerifyError] = useState<string | null>(null);
@@ -805,13 +805,19 @@ export default function App() {
     ) => {
       let dayInfoToSync: ChallengeDayInfo | null = null;
       let firstTime = false;
+      let prevCompletedCount = 0;
+      let nextCompletedCount = 0;
+      let hasPostTestAlready = false;
 
       const next = commitLocalState((prev) => {
+        prevCompletedCount = prev.mindQuest.completedGames.length;
+        hasPostTestAlready = Boolean(prev.stressPost);
         const alreadyDone = prev.mindQuest.completedGames.includes(gameNum);
         firstTime = !alreadyDone;
         const completedGames = alreadyDone
           ? prev.mindQuest.completedGames
           : [...prev.mindQuest.completedGames, gameNum].sort((a, b) => a - b);
+        nextCompletedCount = completedGames.length;
 
         const auto = applyAuto21DayProgress(prev, reason || `Mind Quest เกมที่ ${gameNum}`, {
           markWeeklyQuest: true,
@@ -840,6 +846,15 @@ export default function App() {
         showToast('🏅', `ทบทวน${reason}สำเร็จแล้ว!`);
       }
       trackGameEvent(`mq_${gameNum}`, reason || `Mind Quest เกมที่ ${gameNum}`, 'Mind Quest');
+
+      const shouldOpenPostTestPopup =
+        nextCompletedCount >= 6 &&
+        (prevCompletedCount < 6 || (gameNum === 6 && !hasPostTestAlready));
+      if (shouldOpenPostTestPopup) {
+        window.setTimeout(() => {
+          setPostTestModalOpen(true);
+        }, 450);
+      }
 
       void syncCloudSafe(async (uid) => {
         await ensureCloudUserProfile(uid, next);
@@ -1253,11 +1268,11 @@ export default function App() {
       const tierMeta = STRESS_TIER_META[tier];
       showToast(
         tier === 'high' ? '🆘' : '📊',
-        `บันทึก ${phase === 'pre' ? 'Pre-test' : 'Post-test'} ST-20 แล้ว (${score}/60 • ${tierMeta.thaiLabel}) +15 คะแนน`
+        `บันทึก ${phase === 'pre' ? 'Pre-test' : 'Post-test'} SPST-20 แล้ว (${score}/100 • ${tierMeta.thaiLabel}) +15 คะแนน`
       );
       trackActivityEvent(
         'assessment',
-        `${phase === 'pre' ? 'Pre-test' : 'Post-test'} ST-20 (${score}/60)`
+        `${phase === 'pre' ? 'Pre-test' : 'Post-test'} SPST-20 (${score}/100)`
       );
 
       void syncCloudSafe(
@@ -1282,59 +1297,6 @@ export default function App() {
     [commitLocalState, showToast, syncCloudSafe]
   );
 
-  const handleSubmitTestFeedback = useCallback(
-    (fb: UserTestFeedback) => {
-      const next = commitLocalState((prev) => ({
-        ...prev,
-        testFeedbacks: [fb, ...prev.testFeedbacks].slice(0, 30),
-      }));
-      soundEngine.playChime(next.soundEnabled);
-      showToast('🧪', 'บันทึกผลการทดลองใช้งานจริง (UAT) เรียบร้อยแล้ว');
-      void syncCloudSafe(
-        async (uid) => {
-          await ensureCloudUserProfile(uid, next);
-          await addTestFeedbackToCloud(uid, fb);
-        },
-        { state: next, eventKind: 'feedback', feedback: fb }
-      );
-    },
-    [commitLocalState, showToast, syncCloudSafe]
-  );
-
-  const handleDeleteEntireAccount = useCallback(async () => {
-    const currentEmail = appStateRef.current.student.username.trim().toLowerCase();
-    try {
-      if (auth.currentUser) {
-        await deleteCloudAccountCompletely(auth.currentUser.uid);
-      }
-    } catch (err) {
-      console.error('PDPA deletion error:', err);
-    }
-
-    if (currentEmail) {
-      const accounts = loadLocalAccounts();
-      if (accounts[currentEmail]) {
-        delete accounts[currentEmail];
-        saveLocalAccounts(accounts);
-      }
-    }
-    clearSessionMarker();
-    clearLocalCurrentState();
-    try {
-      window.sessionStorage.removeItem(GUEST_ENTRY_SESSION_KEY);
-    } catch {
-      // Ignore
-    }
-    setGuestEntryDate('');
-    const fresh = createDefaultState();
-    appStateRef.current = fresh;
-    setAppState(fresh);
-    setCurrentView('home');
-    setSyncStatus('saved');
-    setSyncMessage('💾 ลบข้อมูลทั้งหมดเรียบร้อย');
-    showToast('🗑️', 'ลบบัญชีและข้อมูลส่วนบุคคลทั้งหมดถาวรแล้ว (PDPA Erasure)');
-  }, [showToast]);
-
   const handleSaveReferral = useCallback(
     (req: ReferralRequest) => {
       const next = commitLocalState((prev) => ({
@@ -1347,87 +1309,6 @@ export default function App() {
       });
     },
     [commitLocalState, syncCloudSafe]
-  );
-
-  const handleSaveAssessment2 = useCallback(
-    (record: Assessment2Record) => {
-      let dayInfoToSync: ChallengeDayInfo | null = null;
-      const next = commitLocalState((prev) => {
-        const auto =
-          record.phase === 'post'
-            ? applyAuto21DayProgress(prev, 'ทำแบบประเมินที่ 2 หลังใช้นวัตกรรม')
-            : null;
-        dayInfoToSync = auto?.recordedDayInfo ?? null;
-        return {
-          ...prev,
-          points: prev.points + 15,
-          assessment2: {
-            ...prev.assessment2,
-            [record.phase]: record,
-          },
-          challenge21: auto ? auto.nextChallenge21 : prev.challenge21,
-        };
-      });
-
-      soundEngine.playChime(next.soundEnabled);
-      showToast(
-        '💖',
-        `+15 คะแนนพลังใจ: บันทึกแบบประเมินที่ 2 ${
-          record.phase === 'pre' ? 'ก่อนใช้นวัตกรรม (Pre-test)' : 'หลังใช้นวัตกรรม (Post-test)'
-        }`
-      );
-
-      void syncCloudSafe(
-        async (uid) => {
-          await ensureCloudUserProfile(uid, next);
-          await saveAssessmentToCloud(uid, record.phase === 'pre' ? 'a2_pre' : 'a2_post', {
-            kind: record.phase === 'pre' ? 'a2_pre' : 'a2_post',
-            answers: record.answers,
-            total: record.total,
-            average: record.mean,
-            timestamp: record.timestamp,
-          });
-          if (dayInfoToSync) await saveChallengeDayToCloud(uid, dayInfoToSync);
-        },
-        { state: next, eventKind: 'assessment' }
-      );
-    },
-    [commitLocalState, showToast, syncCloudSafe]
-  );
-
-  const handleSaveAssessment3 = useCallback(
-    (result: Assessment3Result) => {
-      let dayInfoToSync: ChallengeDayInfo | null = null;
-      const next = commitLocalState((prev) => {
-        const auto = applyAuto21DayProgress(prev, 'ทำแบบประเมินที่ 3 หลังใช้นวัตกรรม');
-        dayInfoToSync = auto.recordedDayInfo;
-        return {
-          ...prev,
-          points: prev.points + 20,
-          assessment3: result,
-          challenge21: auto.nextChallenge21,
-        };
-      });
-
-      soundEngine.playChime(next.soundEnabled);
-      showToast('🌟', 'บันทึกแบบประเมินที่ 3 หลังใช้นวัตกรรมแล้ว (+20 คะแนน)');
-
-      void syncCloudSafe(
-        async (uid) => {
-          await ensureCloudUserProfile(uid, next);
-          await saveAssessmentToCloud(uid, 'a3_post', {
-            kind: 'a3_post',
-            answers: result.answers,
-            total: result.total,
-            average: result.mean,
-            timestamp: result.timestamp,
-          });
-          if (dayInfoToSync) await saveChallengeDayToCloud(uid, dayInfoToSync);
-        },
-        { state: next, eventKind: 'assessment' }
-      );
-    },
-    [commitLocalState, showToast, syncCloudSafe]
   );
 
   const handleCopySummary = useCallback(
@@ -1796,6 +1677,16 @@ export default function App() {
             { email: cleanEmail, password }
           );
 
+          if (!emailPasswordProviderDisabledRef.current) {
+            void ensureFirebaseEmailAuthAccount({
+              email: cleanEmail,
+              password,
+              displayName: savedLocalName,
+            }).then((st) => {
+              if (st === 'disabled') emailPasswordProviderDisabledRef.current = true;
+            });
+          }
+
           // Silently verify and merge any newer cross-device backup in the background
           void verifyAndLoadAppAccountInCloud(cleanEmail, password).then((cloudRes) => {
             if (appStateRef.current.student.username.toLowerCase() !== cleanEmail) return;
@@ -1843,6 +1734,63 @@ export default function App() {
         const cloudAuth = await verifyAndLoadAppAccountInCloud(cleanEmail, password);
 
         if (cloudAuth.status === 'wrong_password') {
+          // If the user just reset their password via the real Firebase email link,
+          // Firebase Auth holds the new password while appAccounts still has the old verifier.
+          if (!emailPasswordProviderDisabledRef.current) {
+            try {
+              const fbUser = await loginWithEmailFirebase(cleanEmail, password);
+              await syncVerifiedPasswordToAppAccountInCloud(cleanEmail, password);
+              const acctLookup = await checkRegisteredAppAccountInCloud(cleanEmail);
+              const verifiedName =
+                (acctLookup.status === 'found' && acctLookup.record.displayName.trim()) ||
+                (fbUser.displayName || '').trim() ||
+                handleName;
+
+              let merged: AppState = foundLocal?.appState
+                ? { ...foundLocal.appState }
+                : hasMeaningfulProgress(appStateRef.current) && !appStateRef.current.student.loggedIn
+                  ? { ...appStateRef.current }
+                  : createDefaultState();
+
+              const fbCloudState = await loadUserCloudState(fbUser.uid).catch(() => null);
+              if (fbCloudState) {
+                merged = mergeRicherState(fbCloudState, merged);
+              }
+
+              merged = {
+                ...merged,
+                pdpaConsent: {
+                  accepted: true,
+                  acceptedAt: merged.pdpaConsent?.acceptedAt || Date.now(),
+                  version: '1.0',
+                },
+                student: {
+                  ...merged.student,
+                  loggedIn: true,
+                  username: cleanEmail,
+                  name: verifiedName,
+                  studentId: '',
+                  year: '',
+                  ward: '',
+                  uid: fbUser.uid,
+                  authProvider: 'email',
+                  emailVerified: fbUser.emailVerified,
+                },
+              };
+
+              await completeDatabaseTrackedEntry(
+                merged,
+                pwdHash,
+                `ยินดีต้อนรับกลับมาค่ะ ${verifiedName}`,
+                { email: cleanEmail, password }
+              );
+              return null;
+            } catch (err) {
+              if (isProviderDisabledError(err)) {
+                emailPasswordProviderDisabledRef.current = true;
+              }
+            }
+          }
           return 'รหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้งค่ะ';
         }
 
@@ -1888,6 +1836,16 @@ export default function App() {
             `ยินดีต้อนรับกลับมาค่ะ ${cloudAuth.displayName}`,
             { email: cleanEmail, password }
           );
+
+          if (!emailPasswordProviderDisabledRef.current) {
+            void ensureFirebaseEmailAuthAccount({
+              email: cleanEmail,
+              password,
+              displayName: cloudAuth.displayName,
+            }).then((st) => {
+              if (st === 'disabled') emailPasswordProviderDisabledRef.current = true;
+            });
+          }
           return null;
         }
 
@@ -2026,6 +1984,16 @@ export default function App() {
           `สมัครสมาชิกสำเร็จ! ยินดีต้อนรับ ${handleName}`,
           { email: cleanEmail, password }
         );
+
+        if (!emailPasswordProviderDisabledRef.current) {
+          void ensureFirebaseEmailAuthAccount({
+            email: cleanEmail,
+            password,
+            displayName: cleanUsername,
+          }).then((st) => {
+            if (st === 'disabled') emailPasswordProviderDisabledRef.current = true;
+          });
+        }
         return null;
       }
 
@@ -2062,40 +2030,72 @@ export default function App() {
   }, [showToast, syncWithFirebaseUser]);
 
   const handleSendPasswordReset = useCallback(
-    async (email: string): Promise<string | null> => {
+    async (
+      email: string
+    ): Promise<{ ok: true; message: string } | { ok: false; error: string }> => {
       const cleanEmail = email.trim().toLowerCase();
-      if (!cleanEmail) return 'กรุณากรอกอีเมล @bcn.ac.th ของคุณค่ะ';
-      if (!isUniversityEmail(cleanEmail)) {
-        return 'กรุณาใช้อีเมล @bcn.ac.th เท่านั้นค่ะ';
+      if (!cleanEmail) {
+        return { ok: false, error: 'กรุณากรอกอีเมล @bcn.ac.th ของคุณค่ะ' };
       }
+      if (!isUniversityEmail(cleanEmail)) {
+        return { ok: false, error: 'กรุณาใช้อีเมลที่ลงท้ายด้วย @bcn.ac.th เท่านั้นค่ะ' };
+      }
+
+      // Strictly allow password reset only for @bcn.ac.th emails previously registered/logged in
+      const lookup = await checkRegisteredAppAccountInCloud(cleanEmail);
+      const localAccounts = loadLocalAccounts();
+      const hasLocalAccount = Boolean(localAccounts[cleanEmail]);
+
+      if (lookup.status === 'unavailable' && !hasLocalAccount) {
+        return {
+          ok: false,
+          error:
+            'ไม่สามารถเชื่อมต่อฐานข้อมูลเพื่อตรวจสอบบัญชีได้ในขณะนี้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่อีกครั้งค่ะ',
+        };
+      }
+
+      if (lookup.status === 'not_found' && !hasLocalAccount) {
+        return {
+          ok: false,
+          error:
+            'ไม่พบอีเมล @bcn.ac.th นี้ที่เคยสมัครหรือเข้าสู่ระบบไว้ กรุณาตรวจสอบอีเมลหรือสมัครสมาชิกใหม่ก่อนค่ะ',
+        };
+      }
+
+      const providerStatus = await checkEmailPasswordProviderEnabled();
+      if (providerStatus === 'disabled') {
+        emailPasswordProviderDisabledRef.current = true;
+        return {
+          ok: false,
+          error:
+            'ไม่สามารถส่งอีเมลเปลี่ยนรหัสผ่านได้ เนื่องจากระบบ Firebase Authentication (Email/Password) ของโปรเจกต์ยังไม่ได้เปิดใช้งานใน Firebase Console กรุณาให้ผู้ดูแลระบบเปิดใช้งาน Authentication → Sign-in method → Email/Password ก่อนค่ะ',
+        };
+      }
+
       try {
         await sendPasswordResetFirebase(cleanEmail);
-        showToast('📬', `ส่งลิงก์ตั้งรหัสผ่านใหม่ไปที่ ${cleanEmail} แล้ว`);
-        return null;
+        if (lookup.status === 'found' && !lookup.record.firebaseAuthSynced) {
+          showToast('📬', `ส่งคำขอเปลี่ยนรหัสผ่านไปยัง ${cleanEmail} แล้ว`);
+          return {
+            ok: true,
+            message: `ส่งคำขอเปลี่ยนรหัสผ่านไปยัง ${cleanEmail} แล้ว กรุณาตรวจสอบกล่องขาเข้า (Inbox) และอีเมลขยะ (Junk/Spam) (หากบัญชีนี้สมัครไว้ก่อนเปิดระบบส่งอีเมลและยังไม่ได้รับข้อความ กรุณาเข้าสู่ระบบด้วยรหัสเดิม 1 ครั้งเพื่อให้ระบบเชื่อมอีเมล หรือติดต่อผู้ดูแลระบบค่ะ)`,
+          };
+        }
+        showToast('📬', `ส่งลิงก์เปลี่ยนรหัสผ่านไปที่ ${cleanEmail} แล้ว`);
+        return {
+          ok: true,
+          message: `ส่งลิงก์เปลี่ยนรหัสผ่านไปที่ ${cleanEmail} เรียบร้อยแล้ว กรุณาตรวจสอบกล่องขาเข้า (Inbox) และโฟลเดอร์อีเมลขยะ (Junk/Spam) แล้วกดลิงก์ในอีเมลเพื่อตั้งรหัสผ่านใหม่ค่ะ`,
+        };
       } catch (err) {
         if (isProviderDisabledError(err)) {
-          const localAccounts = loadLocalAccounts();
-          const foundLocal = localAccounts[cleanEmail];
-          const cloudAcct = await getRegisteredAppAccountInCloud(cleanEmail);
-          if (foundLocal || cloudAcct) {
-            return 'บัญชี @bcn.ac.th นี้สมัครสมาชิกแล้ว กรุณากรอกรหัสผ่านที่ตั้งไว้เพื่อเข้าสู่ระบบค่ะ';
-          }
-          return 'ไม่พบบัญชีอีเมล @bcn.ac.th นี้ในระบบ กรุณาเปลี่ยนไปแท็บ “สมัครสมาชิกใหม่” เพื่อสมัครและตั้งชื่อผู้ใช้งาน (Username) ก่อนค่ะ';
+          emailPasswordProviderDisabledRef.current = true;
+          return {
+            ok: false,
+            error:
+              'ไม่สามารถส่งอีเมลเปลี่ยนรหัสผ่านได้ เนื่องจากระบบ Firebase Authentication (Email/Password) ยังไม่ได้เปิดใช้งานใน Firebase Console กรุณาให้ผู้ดูแลระบบเปิดใช้งานก่อนค่ะ',
+          };
         }
-        const code =
-          typeof err === 'object' && err !== null && 'code' in err
-            ? String((err as { code?: unknown }).code || '')
-            : '';
-        if (code === 'auth/user-not-found') {
-          const localAccounts = loadLocalAccounts();
-          const foundLocal = localAccounts[cleanEmail];
-          const cloudAcct = await getRegisteredAppAccountInCloud(cleanEmail);
-          if ((foundLocal && foundLocal.appState?.student?.authProvider !== 'email') || cloudAcct) {
-            return 'บัญชีนี้บันทึกไว้ในระบบแล้ว กรุณาไปที่แท็บ “เข้าสู่ระบบ” เพื่อเข้าใช้งานค่ะ';
-          }
-          return 'ไม่พบบัญชีอีเมล @bcn.ac.th นี้ในระบบ กรุณาเปลี่ยนไปแท็บ “สมัครสมาชิกใหม่” เพื่อสมัครและตั้งชื่อผู้ใช้งาน (Username) ก่อนค่ะ';
-        }
-        return mapFirebaseAuthError(err);
+        return { ok: false, error: mapFirebaseAuthError(err) };
       }
     },
     [showToast]
@@ -2159,6 +2159,18 @@ export default function App() {
       setResetBusy(true);
       try {
         await confirmPasswordResetFirebase(resetOobCode, resetNewPassword);
+        if (resetAccountEmail) {
+          const cleanResetEmail = resetAccountEmail.trim().toLowerCase();
+          const accounts = loadLocalAccounts();
+          if (accounts[cleanResetEmail]) {
+            accounts[cleanResetEmail] = {
+              ...accounts[cleanResetEmail],
+              passwordHash: await hashPasswordText(resetNewPassword),
+              updatedAt: Date.now(),
+            };
+            saveLocalAccounts(accounts);
+          }
+        }
         handleCloseResetDialog();
         showToast('🔐', 'ตั้งรหัสผ่านใหม่สำเร็จ! เข้าสู่ระบบด้วยรหัสผ่านใหม่ได้เลยค่ะ');
       } catch (err) {
@@ -2179,7 +2191,7 @@ export default function App() {
         setResetBusy(false);
       }
     },
-    [handleCloseResetDialog, resetConfirmPassword, resetNewPassword, resetOobCode, showToast]
+    [handleCloseResetDialog, resetAccountEmail, resetConfirmPassword, resetNewPassword, resetOobCode, showToast]
   );
 
   const handleLogout = useCallback(async () => {
@@ -2343,6 +2355,7 @@ export default function App() {
                 onSkip21Day={handleSkip21Day}
                 onResetMonthly21Day={() => void handleResetMonthly21Day()}
                 onCopySummary={(t) => void handleCopySummary(t)}
+                onOpenPostTest={() => setPostTestModalOpen(true)}
                 onToast={showToast}
               />
             )}
@@ -2379,8 +2392,6 @@ export default function App() {
                 state={appState}
                 onSavePrePostStress={handleSavePrePostStress}
                 onSaveReferral={handleSaveReferral}
-                onSaveAssessment2={handleSaveAssessment2}
-                onSaveAssessment3={handleSaveAssessment3}
                 onSavePreferredMethod={handleSavePreferredMethod}
                 onNavigate={navigate}
                 onCopySummary={(t) => void handleCopySummary(t)}
@@ -2395,9 +2406,6 @@ export default function App() {
                 onSeedDemoData={handleSeedDemoData}
                 onConfirmClearAllData={handleConfirmClearAllData}
                 onNavigate={navigate}
-                onSubmitTestFeedback={handleSubmitTestFeedback}
-                onDeleteEntireAccount={handleDeleteEntireAccount}
-                onToast={showToast}
               />
             )}
           </>
@@ -2428,6 +2436,19 @@ export default function App() {
         onRefreshVerification={handleRefreshVerification}
         onSendPasswordReset={handleSendPasswordReset}
         onLogout={handleLogout}
+      />
+
+      <StressPostTestModal
+        open={postTestModalOpen}
+        initialNeeds={appState.userNeeds}
+        onClose={() => setPostTestModalOpen(false)}
+        onSavePostStress={(score, safety, answers, needs) => {
+          handleSavePrePostStress('post', score, safety, answers, needs);
+          setPostTestModalOpen(false);
+          setCurrentView('assessment');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onToast={showToast}
       />
 
       {resetOobCode && (

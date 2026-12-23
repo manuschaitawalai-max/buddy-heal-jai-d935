@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { STRESS_QUESTIONS, STRESS_SCALE_LABELS } from '../data/content';
 import type { ViewName } from '../types/app';
 import { DEFAULT_STUDENT_NAME, isDefaultPlaceholderName } from '../utils/helpers';
-import { scoreSt20, USER_NEED_OPTIONS } from '../utils/stressSegmentation';
+import { scoreSpst20, USER_NEED_OPTIONS } from '../utils/stressSegmentation';
 
 interface StressPreTestGateProps {
   activityTitle: string;
@@ -37,6 +37,7 @@ export function StressPreTestGate({
   const [selectedNeeds, setSelectedNeeds] = useState<string[]>(initialNeeds);
   const [answers, setAnswers] = useState<Record<number, number>>({});
   const [safetyQ, setSafetyQ] = useState<number | null>(null);
+  const [attemptedSubmit, setAttemptedSubmit] = useState(false);
 
   const toggleNeed = (id: string) => {
     setSelectedNeeds((prev) =>
@@ -46,20 +47,36 @@ export function StressPreTestGate({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setAttemptedSubmit(true);
+    const missingIndices: number[] = [];
     const list: number[] = [];
     for (let i = 0; i < STRESS_QUESTIONS.length; i++) {
       const val = answers[i];
       if (val === undefined) {
-        onToast('📋', `กรุณาประเมินข้อที่ ${i + 1} ให้ครบก่อนเริ่มกิจกรรมค่ะ`);
-        return;
+        missingIndices.push(i);
+      } else {
+        list.push(val);
       }
-      list.push(val);
+    }
+    if (missingIndices.length > 0) {
+      const firstMissing = missingIndices[0];
+      document
+        .getElementById(`gate-sq-${firstMissing}`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      onToast(
+        '📋',
+        `กรุณาตอบแบบประเมินให้ครบทุกข้อก่อนนะ (ยังไม่ได้ตอบ ${missingIndices.length} ข้อ เริ่มที่ข้อ ${firstMissing + 1})`
+      );
+      return;
     }
     if (safetyQ === null) {
+      document
+        .getElementById('gate-safety-q')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       onToast('📋', 'กรุณาตอบข้อคัดกรองความปลอดภัย (ข้อ 21) ก่อนนะ');
       return;
     }
-    const score = scoreSt20(list);
+    const score = scoreSpst20(list);
     onSavePreStress(score, safetyQ, list, selectedNeeds);
   };
 
@@ -82,8 +99,8 @@ export function StressPreTestGate({
             </h2>
             <p className="text-xs sm:text-sm text-ink-muted mt-1 leading-relaxed">
               {lockedMode
-                ? 'กรุณาทำแบบประเมินและวิเคราะห์ความเครียดด้วยตนเอง (ST-20 กรมสุขภาพจิต กระทรวงสาธารณสุข) วันละ 1 ครั้งให้ครบก่อนเข้าสู่หน้าแรกของ Mind Space เพื่อวิเคราะห์ระดับความเครียดตามเกณฑ์ 5 ระดับ (0–60 คะแนน) และจัดกิจกรรมดูแลใจที่เหมาะสมกับคุณวันนี้ค่ะ'
-                : 'เพื่อความปลอดภัยและให้ระบบแนะนำเกมหรือกิจกรรมที่เหมาะกับระดับความเครียดของคุณจริง ๆ กรุณาทำแบบประเมินและวิเคราะห์ความเครียดด้วยตนเอง (ST-20 กรมสุขภาพจิต) ทั้ง 20 ข้อ พร้อมข้อคัดกรองความปลอดภัยข้อที่ 21 ด้านล่างก่อนเริ่มกิจกรรมค่ะ'}
+                ? 'กรุณาทำแบบวัดความเครียด กรมสุขภาพจิต (SPST-20) วันละ 1 ครั้งก่อนเข้าสู่หน้าแรกของ Mind Space เพื่อวิเคราะห์ระดับความเครียดตามเกณฑ์ 4 ระดับ (0–100 คะแนน) และจัดกิจกรรมดูแลใจที่เหมาะสมกับคุณวันนี้ค่ะ'
+                : 'เพื่อความปลอดภัยและให้ระบบแนะนำเกมหรือกิจกรรมที่เหมาะกับระดับความเครียดของคุณจริง ๆ กรุณาทำแบบวัดความเครียด กรมสุขภาพจิต (SPST-20) ทั้ง 20 ข้อ พร้อมข้อคัดกรองความปลอดภัยข้อที่ 21 ด้านล่างก่อนเริ่มกิจกรรมค่ะ'}
             </p>
           </div>
           {lockedMode ? (
@@ -162,29 +179,41 @@ export function StressPreTestGate({
             </div>
           </div>
 
-          {/* 20 ST-20 Screening Questions */}
+          {/* 20 SPST-20 Screening Questions */}
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="font-display font-bold text-sm text-ink">
-                ข. แบบประเมินและวิเคราะห์ความเครียดด้วยตนเอง (ST-20 กรมสุขภาพจิต) จำนวน 20 ข้อ
+                ข. แบบวัดความเครียด กรมสุขภาพจิต (SPST-20) จำนวน 20 ข้อ
               </p>
               <span className="text-xs font-display font-semibold px-2.5 py-1 rounded-full bg-sky-50 text-sky-800 border border-sky-200">
-                ตอบแล้ว {answeredCount} / {STRESS_QUESTIONS.length} ข้อ
+                เลือกแล้ว {answeredCount} / {STRESS_QUESTIONS.length} ข้อ
               </span>
             </div>
             <p className="text-xs sm:text-sm text-ink-muted leading-relaxed">
-              ในระยะเวลา <strong>2 เดือนที่ผ่านมานี้</strong> ท่านมีอาการ พฤติกรรมหรือความรู้สึกต่อไปนี้มากน้อยเพียงใด
-              โปรดเลือกระดับอาการที่เกิดขึ้นกับตัวท่านตามความเป็นจริงมากที่สุด (0 = ไม่เคยเลย · 1 = เป็นครั้งคราว · 2 = เป็นบ่อยๆ · 3 = เป็นประจำ)
+              ในระยะ <strong>6 เดือนที่ผ่านมา</strong> มีเหตุการณ์ในข้อใดเกิดขึ้นกับตัวคุณบ้าง และคุณมีความรู้สึกอย่างไรต่อเหตุการณ์นั้น
+              กรุณาตอบให้ครบทุกข้อ หากข้อไหนไม่ได้เกิดขึ้นให้เลือก <strong>“ไม่ได้เกิดขึ้น”</strong> ค่ะ
             </p>
-            {STRESS_QUESTIONS.map((qText, idx) => (
+            {STRESS_QUESTIONS.map((qText, idx) => {
+              const isMissing = attemptedSubmit && answers[idx] === undefined;
+              return (
               <div
                 key={qText}
-                className="rounded-2xl bg-pastelCream/60 p-3.5 sm:p-4 border border-amber-100/80 space-y-2.5"
+                id={`gate-sq-${idx}`}
+                className={`rounded-2xl p-3.5 sm:p-4 border space-y-2.5 transition ${
+                  isMissing
+                    ? 'bg-rose-50/70 border-rose-400 ring-2 ring-rose-200'
+                    : 'bg-pastelCream/60 border-amber-100/80'
+                }`}
               >
                 <p className="font-display font-semibold text-xs sm:text-sm text-ink leading-relaxed">
                   {qText}
+                  {isMissing && (
+                    <span className="ml-2 text-rose-600 text-[11px] font-bold">
+                      * กรุณาเลือกคำตอบ
+                    </span>
+                  )}
                 </p>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   {STRESS_SCALE_LABELS.map((s) => {
                     const checked = answers[idx] === s.val;
                     return (
@@ -212,13 +241,21 @@ export function StressPreTestGate({
                   })}
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
 
           {/* Question 21 Safety */}
-          <div className="rounded-2xl bg-rose-50/70 border border-rose-200 p-4 space-y-2.5">
+          <div
+            id="gate-safety-q"
+            className={`rounded-2xl bg-rose-50/70 border p-4 space-y-2.5 ${
+              attemptedSubmit && safetyQ === null
+                ? 'border-rose-400 ring-2 ring-rose-200'
+                : 'border-rose-200'
+            }`}
+          >
             <label className="block font-display font-semibold text-xs sm:text-sm text-rose-950 leading-relaxed">
-              21. [ข้อคัดกรองความปลอดภัย] ในระยะเวลา 2 เดือนที่ผ่านมา มีความรู้สึกท้อแท้รุนแรง
+              21. [ข้อคัดกรองความปลอดภัย] ในระยะเวลา 6 เดือนที่ผ่านมา มีความรู้สึกท้อแท้รุนแรง
               ไม่อยากอยู่ต่อ หรือมีความคิดทำร้ายตนเองหรือไม่?
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">

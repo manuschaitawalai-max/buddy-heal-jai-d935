@@ -169,9 +169,11 @@ export function HomeView({ state, onNavigate, onAddPoints }: HomeViewProps) {
                 <span>
                   {!state.stressPre
                     ? 'ประเมิน Pre-test ก่อนทำกิจกรรม'
-                    : !state.stressPost
+                    : !state.stressPost && state.mindQuest.completedGames.length >= 6
                       ? 'ประเมิน Post-test หลังทำกิจกรรม'
-                      : 'ดูผล Pre/Post & เส้นทางแนะนำ'}
+                      : !state.stressPost
+                        ? 'ดูผล Pre-test & เส้นทางแนะนำ'
+                        : 'ดูผล Pre/Post & เส้นทางแนะนำ'}
                 </span>
               </button>
               <button
@@ -244,7 +246,7 @@ export function HomeView({ state, onNavigate, onAddPoints }: HomeViewProps) {
                 </div>
                 {followUp && (
                   <div className="bg-pastelCream px-4 py-2 rounded-2xl border border-amber-200 text-xs font-display font-semibold text-ink">
-                    Before → After (ST-20): {followUp.preScore}/60 → {followUp.postScore}/60 (
+                    Before → After (SPST-20): {followUp.preScore}/100 → {followUp.postScore}/100 (
                     {followUp.scoreDiff < 0
                       ? `ลดลง ${Math.abs(followUp.scoreDiff)} คะแนน`
                       : followUp.scoreDiff > 0

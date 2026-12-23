@@ -151,7 +151,7 @@ export function MoodView({
             </span>
             <h2 className="text-2xl font-bold text-ink mt-2">วันนี้หัวใจของเธอเป็นอย่างไรบ้าง?</h2>
             <p className="text-sm text-ink-muted">
-              เลือกสติ๊กเกอร์อารมณ์ประจำวัน หรือประเมินอารมณ์/ความเครียดตามงานวิจัยส่งเสริมทุนมนุษย์นักศึกษาพยาบาล
+              เลือกสติ๊กเกอร์อารมณ์ประจำวัน หรือประเมินอารมณ์/ความเครียด
             </p>
           </div>
           <div className="self-center sm:self-auto bg-pastelCream rounded-2xl px-4 py-2.5 border border-amber-100 flex items-center gap-3">
@@ -299,7 +299,7 @@ export function MoodView({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <span className="text-xs font-display font-semibold text-emerald-700 bg-emerald-50 px-3 py-1 rounded-full">
-              RESEARCH SELF-ASSESSMENT (SPST-20 &amp; HUMAN CAPITAL)
+              RESEARCH SELF-ASSESSMENT
             </span>
             <h3 className="font-display font-bold text-lg sm:text-xl text-ink mt-1.5">
               แบบประเมินความเครียดและการจัดการใจตามเกณฑ์งานวิจัย
