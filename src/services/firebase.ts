@@ -2395,6 +2395,74 @@ export async function ensureFirebaseEmailAuthAccount(input: {
   }
 }
 
+let _resetProvisionerAuth: Auth | null = null;
+
+function getResetProvisionerAuth(): Auth {
+  if (!_resetProvisionerAuth) {
+    const resetApp = getOrCreateFirebaseApp('bhj-reset-provisioner');
+    try {
+      _resetProvisionerAuth = initializeAuth(resetApp, {
+        persistence: inMemoryPersistence,
+      });
+    } catch {
+      _resetProvisionerAuth = getAuth(resetApp);
+    }
+  }
+  return _resetProvisionerAuth;
+}
+
+function generateEphemeralRandomPassword(): string {
+  const bytes = new Uint8Array(24);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  const hex = Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  return `Tmp!9A${hex}`;
+}
+
+/**
+ * Ensures an existing registered @bcn.ac.th account (created before Email/Password
+ * auth was enabled in Firebase Console) has a Firebase Auth user record so that
+ * Firebase's sendPasswordResetEmail actually dispatches a real reset email.
+ *
+ * Security: runs on an isolated in-memory Auth instance (never touches the main
+ * app session), uses a discarded 192-bit random password, leaves emailVerified=false
+ * (so Firestore rules block any passwordVerifier write until the real mailbox owner
+ * completes the emailed reset link), and signs out immediately.
+ */
+export async function provisionFirebaseAuthForRegisteredAccount(
+  email: string
+): Promise<'provisioned' | 'already_exists' | 'disabled' | 'failed'> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!isUniversityEmail(cleanEmail)) return 'failed';
+  const resetAuth = getResetProvisionerAuth();
+  try {
+    const ephemeralPassword = generateEphemeralRandomPassword();
+    await createUserWithEmailAndPassword(resetAuth, cleanEmail, ephemeralPassword);
+    return 'provisioned';
+  } catch (err) {
+    if (isEmailPasswordDisabledError(err)) {
+      return 'disabled';
+    }
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
+    if (code === 'auth/email-already-in-use') {
+      return 'already_exists';
+    }
+    return 'failed';
+  } finally {
+    await fbSignOut(resetAuth).catch(() => {});
+  }
+}
+
 export async function syncVerifiedPasswordToAppAccountInCloud(
   email: string,
   newPassword: string

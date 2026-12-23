@@ -35,6 +35,7 @@ import {
   resendVerificationEmail,
   saveAssessmentToCloud,
   saveChallengeDayToCloud,
+  provisionFirebaseAuthForRegisteredAccount,
   sendPasswordResetFirebase,
   setActiveAccountBackupSession,
   signInWithLinkedGmailInCloud,
@@ -2068,23 +2069,31 @@ export default function App() {
         return {
           ok: false,
           error:
-            'ไม่สามารถส่งอีเมลเปลี่ยนรหัสผ่านได้ เนื่องจากระบบ Firebase Authentication (Email/Password) ของโปรเจกต์ยังไม่ได้เปิดใช้งานใน Firebase Console กรุณาให้ผู้ดูแลระบบเปิดใช้งาน Authentication → Sign-in method → Email/Password ก่อนค่ะ',
+            'ยังไม่สามารถส่งอีเมลรีเซ็ตรหัสผ่านได้ เนื่องจากระบบ Firebase Authentication (Email/Password) ของโปรเจกต์ยังไม่ได้เปิดใช้งานใน Firebase Console กรุณาให้ผู้ดูแลระบบเปิดใช้งาน Authentication → Sign-in method → Email/Password ก่อนค่ะ',
         };
+      }
+      if (providerStatus === 'enabled') {
+        emailPasswordProviderDisabledRef.current = false;
+      }
+
+      if (lookup.status === 'found' && !lookup.record.firebaseAuthSynced) {
+        const provisioned = await provisionFirebaseAuthForRegisteredAccount(cleanEmail);
+        if (provisioned === 'disabled') {
+          emailPasswordProviderDisabledRef.current = true;
+          return {
+            ok: false,
+            error:
+              'ยังไม่สามารถส่งอีเมลรีเซ็ตรหัสผ่านได้ เนื่องจากระบบ Firebase Authentication (Email/Password) ของโปรเจกต์ยังไม่ได้เปิดใช้งานใน Firebase Console กรุณาให้ผู้ดูแลระบบเปิดใช้งาน Authentication → Sign-in method → Email/Password ก่อนค่ะ',
+          };
+        }
       }
 
       try {
         await sendPasswordResetFirebase(cleanEmail);
-        if (lookup.status === 'found' && !lookup.record.firebaseAuthSynced) {
-          showToast('📬', `ส่งคำขอเปลี่ยนรหัสผ่านไปยัง ${cleanEmail} แล้ว`);
-          return {
-            ok: true,
-            message: `ส่งคำขอเปลี่ยนรหัสผ่านไปยัง ${cleanEmail} แล้ว กรุณาตรวจสอบกล่องขาเข้า (Inbox) และอีเมลขยะ (Junk/Spam) (หากบัญชีนี้สมัครไว้ก่อนเปิดระบบส่งอีเมลและยังไม่ได้รับข้อความ กรุณาเข้าสู่ระบบด้วยรหัสเดิม 1 ครั้งเพื่อให้ระบบเชื่อมอีเมล หรือติดต่อผู้ดูแลระบบค่ะ)`,
-          };
-        }
         showToast('📬', `ส่งลิงก์เปลี่ยนรหัสผ่านไปที่ ${cleanEmail} แล้ว`);
         return {
           ok: true,
-          message: `ส่งลิงก์เปลี่ยนรหัสผ่านไปที่ ${cleanEmail} เรียบร้อยแล้ว กรุณาตรวจสอบกล่องขาเข้า (Inbox) และโฟลเดอร์อีเมลขยะ (Junk/Spam) แล้วกดลิงก์ในอีเมลเพื่อตั้งรหัสผ่านใหม่ค่ะ`,
+          message: `ส่งลิงก์รีเซ็ตรหัสผ่านไปที่ ${cleanEmail} เรียบร้อยแล้ว กรุณาตรวจสอบกล่องขาเข้า (Inbox) และโฟลเดอร์อีเมลขยะ (Junk/Spam) แล้วกดลิงก์ในอีเมลเพื่อตั้งรหัสผ่านใหม่ค่ะ`,
         };
       } catch (err) {
         if (isProviderDisabledError(err)) {
@@ -2092,7 +2101,7 @@ export default function App() {
           return {
             ok: false,
             error:
-              'ไม่สามารถส่งอีเมลเปลี่ยนรหัสผ่านได้ เนื่องจากระบบ Firebase Authentication (Email/Password) ยังไม่ได้เปิดใช้งานใน Firebase Console กรุณาให้ผู้ดูแลระบบเปิดใช้งานก่อนค่ะ',
+              'ยังไม่สามารถส่งอีเมลรีเซ็ตรหัสผ่านได้ เนื่องจากระบบ Firebase Authentication (Email/Password) ยังไม่ได้เปิดใช้งานใน Firebase Console กรุณาให้ผู้ดูแลระบบเปิดใช้งานก่อนค่ะ',
           };
         }
         return { ok: false, error: mapFirebaseAuthError(err) };
@@ -2161,6 +2170,15 @@ export default function App() {
         await confirmPasswordResetFirebase(resetOobCode, resetNewPassword);
         if (resetAccountEmail) {
           const cleanResetEmail = resetAccountEmail.trim().toLowerCase();
+          try {
+            await loginWithEmailFirebase(cleanResetEmail, resetNewPassword);
+            await syncVerifiedPasswordToAppAccountInCloud(cleanResetEmail, resetNewPassword);
+            if (!appStateRef.current.student.loggedIn) {
+              await signOutFirebase().catch(() => {});
+            }
+          } catch {
+            // Sync will still occur automatically on next sign-in
+          }
           const accounts = loadLocalAccounts();
           if (accounts[cleanResetEmail]) {
             accounts[cleanResetEmail] = {

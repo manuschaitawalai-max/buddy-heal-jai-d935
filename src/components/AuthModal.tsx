@@ -180,6 +180,27 @@ export function AuthModal({
     setInfoMsg(null);
   };
 
+  const handleLoggedInPasswordReset = async () => {
+    setErrorMsg(null);
+    setInfoMsg(null);
+    const targetEmail = (student.username || '').trim().toLowerCase();
+    if (!targetEmail || !isUniversityEmail(targetEmail)) {
+      setErrorMsg('ไม่พบอีเมล @bcn.ac.th สำหรับส่งลิงก์รีเซ็ตรหัสผ่านค่ะ');
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await onSendPasswordReset(targetEmail);
+      if (!res.ok) {
+        setErrorMsg(res.error);
+      } else {
+        setInfoMsg(res.message);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 bg-ink/40 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
       <div className="bg-white rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-soft border border-sky-100 space-y-4 animate-view max-h-[92vh] overflow-y-auto">
@@ -472,14 +493,26 @@ export function AuthModal({
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             {student.loggedIn && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={onLogout}
-                className="min-h-[44px] px-4 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-display text-xs font-semibold flex-1 sm:flex-none"
-              >
-                🚪 ออกจากระบบ
-              </button>
+              <>
+                {isUniversityEmail(student.username || '') && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={handleLoggedInPasswordReset}
+                    className="min-h-[44px] px-4 py-2 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 font-display text-xs font-semibold flex-1 transition disabled:opacity-60"
+                  >
+                    {busy ? '⏳ กำลังส่งลิงก์เข้าอีเมล...' : '🔑 ลืมรหัสผ่าน (ส่งเมลรีเซ็ต)'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={onLogout}
+                  className="min-h-[44px] px-4 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-display text-xs font-semibold flex-1 sm:flex-none transition disabled:opacity-60"
+                >
+                  🚪 ออกจากระบบ
+                </button>
+              </>
             )}
             {!student.loggedIn && (
               <button
