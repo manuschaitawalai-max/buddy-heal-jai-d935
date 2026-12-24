@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>คลายล็อกกล้ามเนื้อ</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet"/>
+<style>
+:root{--fd:"Prompt","Sarabun",system-ui,sans-serif;--fb:"Sarabun",system-ui,sans-serif}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;padding:18px 14px;font-family:var(--fb);color:#353244;background:linear-gradient(160deg,#E0F4FF,#FFFDF7 45%,#FFE8F0) fixed;display:flex;align-items:center;justify-content:center}
+main{width:100%;max-width:560px;background:#fff;border:1px solid #E0F2FE;border-radius:24px;padding:18px;box-shadow:0 10px 30px -10px rgba(96,181,255,.24)}
+h1,h2,button,.tag,#m5T{font-family:var(--fd)}
+h1{font-size:18px;margin:0 0 12px}h2{font-size:16px;margin:0}
+.game{display:flex;flex-direction:column;gap:9px;align-items:stretch;text-align:center;background:rgba(236,253,245,.88);border:1px solid #A7F3D0;border-radius:18px;padding:13px}
+.tag{align-self:center;font-size:12px;font-weight:700;padding:3px 10px;border-radius:999px;background:#ECFDF5;color:#065F46;border:1px solid #A7F3D0}
+p{margin:0;font-size:14px;line-height:1.55;color:#69657D}
+#m5T{font-size:22px;font-weight:700;color:#047857}
+.row{display:flex;flex-wrap:wrap;gap:9px;justify-content:center}
+button{min-height:44px;padding:9px 16px;border:0;border-radius:15px;font-size:14px;font-weight:600;color:#fff;background:#0369A1;cursor:pointer}
+#go{background:#047857}button:disabled{opacity:.55}:focus-visible{outline:3px solid #0369A1;outline-offset:2px}
+.coach{display:block;width:100%;max-width:300px;aspect-ratio:300/345;scroll-margin:140px 0 250px;margin:0 auto;border-radius:26px;background:linear-gradient(180deg,#D9F1FF,#FFF1E0)}
+.cue{font-family:var(--fd);font-size:20px;font-weight:700;border-radius:999px;padding:6px 18px;align-self:center;background:#D1FAE5;color:#065F46}.cue.tense{background:#FFE4E6;color:#9F1239}.p4c.tense{background:#E0F2FE;color:#075985}
+</style>
+</head>
+<body>
+<main>
+  <h1>เกมที่ 5: คลายล็อกกล้ามเนื้อ</h1>
+  <div class="game">
+    <span class="tag" id="no"></span>
+    <h2 id="ti"></h2>
+    <canvas id="m5C" class="coach" role="img"></canvas>
+    <div id="m5Q" class="cue relax"></div>
+    <p id="de"></p>
+    <div id="m5T"></div>
+    <div class="row"><button type="button" id="go">▶️ ทำตามเลย 15 วิ</button><button type="button" id="nx"></button></div>
+  </div>
+</main>
+<script>
+(()=>{
+'use strict';
+const ui={mq5i:0,mq5s:15};
+const MQ5_S=[
+  {e:'✊➡️🖐️',t:'1. กำมือแน่นเบา ๆ แล้วคลาย',d:'กำมือทั้งสองข้างค้างไว้ 4–5 วินาที แล้วคลายนิ้วมือออกช้า ๆ'},
+  {e:'🙆‍♀️➡️😌',t:'2. ยกบ่าและไหล่ขึ้นแล้วปล่อยลง',d:'ยกไหล่เข้าหาใบหู 4–5 วินาที แล้วปล่อยไหล่ตกสบาย ๆ พร้อมหายใจออก'},
+  {e:'😣➡️😊',t:'3. ขมวดหน้าผากเบา ๆ แล้วคลายออก',d:'ขมวดคิ้วเบา ๆ 4 วินาที แล้วคลายกล้ามเนื้อใบหน้าให้เรียบเนียนผ่อนคลาย'},
+  {e:'🌬️✨🌿',t:'4. หายใจเข้า–ออกช้า ๆ ทบทวนความสบายกาย',d:'หายใจเข้าลึก ๆ หายใจออกยาว ๆ รับรู้ความเบาสบายทั่วร่างกาย'}
+];
+// ตัวละครสาธิตท่าคลายกล้ามเนื้อ: ทุกท่าเป็นชุดตัวเลข จึงไล่ค่าระหว่างเกร็ง/คลายและระหว่างท่าได้ต่อเนื่องทุกเฟรม
+const coach=(()=>{
+  const LN='#6B4A45',SK='#FFE3D3',SK2='#FFCDB8',HR='#6A4237',HR2='#8A5A49',UN='#3A9FDB',UN2='#2480BC',WH='#fff',SH='#D3D2EE';
+  const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+  const mix=(a,b,t)=>a+(b-a)*t,cl=x=>Math.max(0,Math.min(1,x)),ease=t=>t*t*t*(t*(t*6-15)+10);
+  // hx,hy มือ • ha มุมมือ • cu กำมือ • sh ยกไหล่ • ch พองอก • zm ซูมหน้า • ey ลืมตา • sq หลับตาปี๋ • br ขมวดคิ้ว • sm ยิ้ม • mo ปากจู๋ • wv ปากเบ้ • el ข้อศอก
+  const REST={hx:68,hy:256,ha:2.9,hs:.92,cu:.5,sh:0,ch:0,hd:0,zm:1,ey:1,sq:0,br:0,sm:1,mo:0,wv:0,el:14,tr:0,up:0,ar:0};
+  const POSE=[
+    [{...REST,hx:93,hy:180,ha:.2,hs:1.12,cu:0,el:26,ey:0},{hx:88,hy:188,ha:.06,cu:1,ey:.8,br:.3,sm:.35,wv:.15,tr:.5,sh:-3}],
+    [{...REST,sh:5,ar:1,ey:0,up:1,ch:.6},{sh:-23,hy:236,hx:69,hd:4,ey:.8,br:.3,sm:.35,cu:.75,up:0,ch:0}],
+    [{...REST,zm:1.42,ey:0},{ey:.62,br:1,sm:.05,wv:.35,hd:2}],
+    [{...REST,hx:19,hy:231,ha:-1.15,cu:.25,el:28,ey:0,mo:1,sm:0,hd:3,up:1},{ch:1,sh:-7,hd:-6,mo:0,sm:.7}]
+  ];
+  let k=0,from=0,to=0,t0=0,dur=1,pose=0,prev=null,pt=0,cur=null,run=0,last=0,clock=0;
+  const at=()=>{const a=POSE[pose][0],b={...a,...POSE[pose][1]},o={};for(const n in a)o[n]=mix(a[n],b[n],k);return o};
+  const go=(tense)=>{const v=tense?1:0;if(v===to)return;from=k;to=v;t0=clock;dur=pose===3?4.9:tense?1.3:4};
+  const draw=(c,W,p,t)=>{
+    const S=W/300,br=calm?0:Math.sin(t*1.7),sw=calm?0:Math.sin(t*.85)*1.5,sk=calm?0:Math.sin(t*40)*.5*p.tr*k;
+    c.setTransform(S,0,0,S,0,0);c.clearRect(0,0,300,345);c.lineCap=c.lineJoin='round';
+    const O=(w=3)=>{c.strokeStyle=LN;c.lineWidth=w;c.stroke()},F=(f,w=3)=>{c.fillStyle=f;c.fill();if(w)O(w)};
+    const E=(x,y,a,b,f,w,r=0)=>{c.beginPath();c.ellipse(x,y,a,b,r,0,7);F(f,w)};
+    // ฉากหลัง
+    c.fillStyle='rgba(255,255,255,.55)';c.beginPath();c.arc(150,172,130+br*1.5,0,7);c.fill();
+    c.fillStyle='#FFC2D4';for(let i=0;i<5;i++){const a=t*.25+i*1.257,x=150+Math.cos(a)*132,y=160+Math.sin(a)*140,s=(calm?1:1+.2*Math.sin(t*2+i))*(1-.55*k)*4;c.save();c.translate(x,y);c.scale(s,s);c.beginPath();c.moveTo(0,1.6);c.bezierCurveTo(-3,-.4,-1.6,-2.400,0,-.9);c.bezierCurveTo(1.6,-2.400,3,-.4,0,1.6);c.fill();c.restore()}
+    // ลูกศรช่วยบอกทิศ (ท่ายกไหล่)
+    if(p.ar>.02){const d=mix(1,-1,k),y=214-d*(calm?0:((t*.7)%1)*14-7),a=p.ar*Math.abs(d);c.globalAlpha=a;c.strokeStyle=k>.5?'#F0708F':'#3CB88F';c.lineWidth=6;for(const x of[34,266]){c.beginPath();c.moveTo(x,y-d*13);c.lineTo(x,y+d*13);c.moveTo(x-9,y+d*4);c.lineTo(x,y+d*13);c.lineTo(x+9,y+d*4);c.stroke()}c.globalAlpha=1}
+    c.save();c.translate(150,mix(150,164,cl((p.zm-1)/.42)));c.scale(p.zm,p.zm);c.translate(-150+sw*.3,-mix(150,122,cl((p.zm-1)/.42)));
+    const sy=193+p.sh+br*.8,hy=118+p.hd-br*1.1,tilt=sw*.012;
+    const head=()=>{c.translate(150+sw+sk*.5,hy+52);c.rotate(tilt);c.translate(-150,-(118+52))};
+    // ผมด้านหลังกับมวยผม
+    c.save();head();E(150,42,22,19,HR,3);c.beginPath();c.moveTo(82,112);c.bezierCurveTo(78,46,222,46,218,112);c.bezierCurveTo(222,146,214,170,196,172);c.lineTo(104,172);c.bezierCurveTo(86,170,78,146,82,112);F(HR);c.restore();
+    // ขา รองเท้า กระโปรงจีบ
+    const cw=1+.13*p.ch+br*.006,X=x=>150+(x-150)*cw,wy=233+p.sh*.35+br*.4,hm=299+p.sh*.12,fl=sw*1.4;
+    for(const m of[-1,1]){c.beginPath();c.moveTo(150+m*17,286);c.lineTo(150+m*17,322);c.strokeStyle=LN;c.lineWidth=19;c.stroke();c.strokeStyle=SK;c.lineWidth=13;c.stroke();c.beginPath();c.ellipse(150+m*20,327,15,8.500,0,0,7);F(WH)}
+    c.beginPath();c.moveTo(X(123),wy);c.bezierCurveTo(112,wy+14,92,hm-24,84+fl,hm);for(let i=0;i<6;i++){const a=84+fl+i*22;c.quadraticCurveTo(a+11,hm+9,a+22,hm)}c.bezierCurveTo(208,hm-24,188,wy+14,X(177),wy);c.closePath();F(WH);
+    c.strokeStyle=SH;c.lineWidth=3;for(let i=1;i<6;i++){const v=i/6*2-1;c.beginPath();c.moveTo(150+v*25,wy+9);c.quadraticCurveTo(150+v*38,wy+30,84+fl+i*22,hm-2);c.stroke()}
+    // คอ เสื้อสีฟ้า
+    c.beginPath();c.moveTo(138,164);c.lineTo(162,164);c.lineTo(163,sy);c.lineTo(137,sy);c.closePath();F(SK2);
+    c.beginPath();c.moveTo(X(114),sy+5);c.quadraticCurveTo(X(122),sy-8,X(136),sy-9);c.lineTo(X(164),sy-9);c.quadraticCurveTo(X(178),sy-8,X(186),sy+5);c.quadraticCurveTo(X(184),sy+24,X(177),wy+3);c.lineTo(X(123),wy+3);c.quadraticCurveTo(X(116),sy+24,X(114),sy+5);c.closePath();F(UN);
+    // แขน: ไหล่–ข้อศอก–มือ แขนเสื้อพองสีฟ้า ปลายแขนขาว
+    const arms=[-1,1].map(m=>{
+      const ax=150+m*34*cw,ay=sy+9,hx=150+m*(p.hx+p.ch*4)+sk*m,y=p.hy+br*.7+sk,mx=(ax+hx)/2+m*p.el,my=Math.max((ay+y)/2,mix(ay,y,.5))+p.el*.75;
+      const q=u=>[(1-u)**2*ax+2*u*(1-u)*mx+u*u*hx,(1-u)**2*ay+2*u*(1-u)*my+u*u*y];
+      const seg=(a,b,w,s,cap='round')=>{c.lineCap=cap;c.beginPath();c.moveTo(...q(a));for(let i=1;i<=12;i++)c.lineTo(...q(a+(b-a)*i/12));c.strokeStyle=s;c.lineWidth=w;c.stroke();c.lineCap='round'};
+      return{m,ax,ay,hx,y,seg,q}});
+    for(const{m,ax,ay,seg}of arms){seg(0,.42,30,LN);seg(0,.42,24,UN);c.fillStyle=UN;c.beginPath();c.arc(ax-m*7,ay+4,12,0,7);c.fill();seg(.16,.4,2.500,UN2)}
+    // เอี๊ยมขาว ขอบเอว ปกเสื้อ กระดุม
+    c.beginPath();c.moveTo(X(126),sy-8);c.bezierCurveTo(X(133),sy+6,X(131),sy+20,X(125),wy+2);c.lineTo(X(175),wy+2);c.bezierCurveTo(X(169),sy+20,X(167),sy+6,X(174),sy-8);c.lineTo(X(164),sy-8);c.bezierCurveTo(X(163),sy+21,X(137),sy+21,X(136),sy-8);c.closePath();F(WH,2.500);
+    c.beginPath();c.moveTo(X(122),wy-1);c.quadraticCurveTo(150,wy+4,X(178),wy-1);c.lineTo(X(179),wy+7);c.quadraticCurveTo(150,wy+12,X(121),wy+7);c.closePath();F(WH,2.500);
+    for(const m of[-1,1]){c.beginPath();c.moveTo(150+m,sy-3);c.lineTo(150+m*14,sy-14);c.lineTo(X(150+m*28),sy-4);c.lineTo(X(150+m*13),sy+11);c.closePath();F(WH,2.500)}
+    E(150,sy+7,2.800,2.800,WH,1.500);
+    for(const{m,hx,y,seg,q}of arms){
+      seg(.5,1,20,LN,'butt');seg(.5,1,14.500,SK,'butt');const e=q(.42),e0=q(.3),l=Math.hypot(e[0]-e0[0],e[1]-e0[1])||1,ux=(e[0]-e0[0])/l,uy=(e[1]-e0[1])/l;c.save();c.translate(e[0],e[1]);c.rotate(Math.atan2(uy,ux));c.beginPath();c.rect(-1,-14,13,28);F(WH);c.restore();
+      c.save();c.translate(hx,y);c.rotate(p.ha*m);c.scale(m*p.hs,p.hs);
+      const cu=p.cu,fs=[];for(let i=0;i<4;i++){const s=i-1.5,a=mix(s*.27,s*.06,cu),bx=s*mix(6.2,6.6,cu),by=mix(-9,-6,cu),l=mix(i===0||i===3?15:19,5,cu);fs.push([bx,by,bx+Math.sin(a)*l,by-Math.cos(a)*l])}
+      const line=(f,w,s)=>{c.beginPath();c.moveTo(f[0],f[1]);c.lineTo(f[2],f[3]);c.strokeStyle=s;c.lineWidth=w;c.stroke()};
+      const th=[-9,3,mix(-23,2,cu),mix(-8,1,cu)];
+      fs.forEach(f=>line(f,12.500,LN));if(cu<.5)line(th,13,LN);
+      c.beginPath();c.ellipse(0,1,14.500,13.500,0,0,7);F(SK,5);c.fillStyle=SK;c.fill();fs.forEach(f=>line(f,7.500,SK));if(cu<.5)line(th,8,SK);
+      c.globalAlpha=cl(cu*1.6-.6);c.strokeStyle=LN;c.lineWidth=2;c.beginPath();for(const x of[-6.600,0,6.600]){c.moveTo(x,-13);c.lineTo(x,-4)}c.stroke();c.globalAlpha=1;
+      if(cu>=.5){line(th,12,LN);line(th,7.500,SK2)}
+      c.restore();
+    }
+    // หัว
+    c.save();head();
+    E(88,124,9,11,SK,3);E(212,124,9,11,SK,3);
+    c.beginPath();c.moveTo(90,106);c.bezierCurveTo(90,60,210,60,210,106);c.bezierCurveTo(212,150,186,172,150,172);c.bezierCurveTo(114,172,88,150,90,106);F(SK);
+    c.fillStyle='rgba(255,120,150,'+(.36+.22*k)+')';for(const x of[106,194]){c.beginPath();c.ellipse(x,143,11,7,0,0,7);c.fill()}
+    // ตา
+    const bl=!calm&&p.ey>.6?1-Math.max(0,1-Math.abs((t%3.7)-.12)/.12):1,op=p.ey*bl;
+    for(const m of[-1,1]){const x=150+m*27,y=126;
+      if(op>.16){c.save();c.translate(x,y);c.scale(1,Math.min(1,op));c.beginPath();c.ellipse(0,0,9.500,13,0,0,7);c.fillStyle='#4B2F2A';c.fill();c.beginPath();c.ellipse(0,5,6.500,6,0,0,7);c.fillStyle='#9A6552';c.fill();c.fillStyle='#fff';c.beginPath();c.arc(-3,-5,3.900,0,7);c.arc(3.500,4,1.900,0,7);c.fill();c.restore();c.beginPath();c.moveTo(x-m*8,y-12*op);c.quadraticCurveTo(x+m*4,y-17*op,x+m*13,y-8*op);O(3.500)}
+      else{const s=cl(p.sq);c.beginPath();c.moveTo(x+m*mix(10,8,s),y+mix(-1,-8,s));c.quadraticCurveTo(mix(x,x-m*22,s),y+mix(11,0,s),x+m*mix(-10,8,s),y+mix(-1,8,s));O(3.800)}
+      c.beginPath();c.moveTo(150+m*mix(37,36,p.br),mix(103,102,p.br));c.quadraticCurveTo(150+m*28,mix(97,104,p.br),150+m*mix(19,15,p.br),mix(102,112,p.br));c.strokeStyle=HR;c.lineWidth=4;c.stroke()}
+    if(p.br>.6){c.globalAlpha=cl((p.br-.6)*2.5);c.beginPath();c.moveTo(147,96);c.lineTo(147,104);c.moveTo(153,96);c.lineTo(153,104);c.strokeStyle='#F0708F';c.lineWidth=2.500;c.stroke();c.globalAlpha=1}
+    // ปาก
+    if(p.mo>.3){c.beginPath();c.ellipse(150,153,mix(3,5.500,p.mo),mix(1.5,6.500,p.mo),0,0,7);F('#F0708F',3)}
+    else{const w=mix(8,10,p.sm),d=p.sm*8,v=p.wv*4;c.beginPath();c.moveTo(150-w,151);c.bezierCurveTo(150-w*.5,151+d-v*1.5,150-w*.3,151+d+v*1.5,150,151+d*.8);c.bezierCurveTo(150+w*.3,151+d-v*1.5,150+w*.5,151+d+v*1.5,150+w,151);O(3.300)}
+    // ผมหน้าม้า หมวก
+    c.beginPath();c.moveTo(84,118);c.bezierCurveTo(78,46,222,46,216,118);c.bezierCurveTo(208,112,202,100,199,88);c.bezierCurveTo(186,99,168,98,160,84);c.bezierCurveTo(146,100,118,102,104,90);c.bezierCurveTo(101,102,94,112,84,118);F(HR);
+    c.beginPath();c.moveTo(103,80);c.quadraticCurveTo(114,68,130,65);c.strokeStyle=HR2;c.lineWidth=6;c.stroke();
+    c.beginPath();c.moveTo(114,64);c.quadraticCurveTo(150,50,186,64);c.lineTo(192,42);c.quadraticCurveTo(150,24,108,42);c.closePath();F('#fff');
+    c.beginPath();c.moveTo(150,38);c.lineTo(150,54);c.moveTo(142,46);c.lineTo(158,46);c.strokeStyle=UN;c.lineWidth=5.500;c.lineCap='butt';c.stroke();c.lineCap='round';
+    c.restore();
+    // ลมหายใจ: เม็ดลมไหลเข้า/ออก
+    if(p.up>.02&&!calm){const inn=pose===1||to===1;for(const m of[-1,1])for(let i=0;i<5;i++){let u=(t*.42+i/5)%1;const g=inn?1-u:u;c.globalAlpha=p.up*Math.sin(u*Math.PI)*.85;c.fillStyle=inn?'#5DB8F2':'#5CC9A7';c.beginPath();c.arc(150+m*(22+g*104),156+p.hd-Math.sin(g*2.6)*20+(i%2)*7,mix(3,6.500,g),0,7);c.fill()}c.globalAlpha=1}
+    c.restore();
+  };
+  const loop=now=>{
+    const cv=document.getElementById('m5C');if(!cv){run=0;return}
+    const dt=Math.min(.05,(now-last)/1000||0);last=now;clock+=dt;
+    k=mix(from,to,ease(cl((clock-t0)/dur)));cur=at();
+    if(prev){const w=ease(cl((clock-pt)/.8));if(w>=1)prev=null;else for(const n in cur)cur[n]=mix(prev[n],cur[n],w)}
+    const W=Math.round(cv.clientWidth*Math.min(3,devicePixelRatio||1));if(W&&cv.width!==W){cv.width=W;cv.height=Math.round(W*1.15)}
+    if(W)draw(cv.getContext('2d'),W,cur,clock);
+    requestAnimationFrame(loop)};
+  return{to:go,show(i,tense){if(i!==pose){prev=cur;pt=clock;pose=i;k=from=to=0;t0=clock}go(tense);if(!run){run=1;last=performance.now();requestAnimationFrame(loop)}}};
+})();
+// ใน 15 วิ ทุกท่า: เกร็ง/หายใจเข้า 5 วิ → คลาย/หายใจออก 5 วิ → เกร็ง/หายใจเข้าอีก 5 วิ
+const MQ5_CUE=[['✊ กำมือแน่น','🖐️ คลายมือออก'],['⬆️ ยกไหล่ค้างไว้','⬇️ ปล่อยไหล่ลง'],['😣 ขมวดคิ้ว','😊 คลายใบหน้า'],['🌬️ หายใจเข้า','🍃 หายใจออก']];
+const mq5Ph=(i,left)=>{const e=15-left;return{t:Math.floor(e/5)!==1,n:5-e%5}};
+const mq5Show=(t,n)=>{coach.to(t);const q=document.getElementById('m5Q');if(!q)return;q.classList.toggle('tense',t);q.classList.toggle('relax',!t);q.textContent=MQ5_CUE[ui.mq5i][t?0:1]+(n?` ${n}`:'')};
+
+const $=i=>document.getElementById(i);
+let timer=0,demo=0,ac=null;
+const tone=f=>{try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume();const t=ac.currentTime,o=ac.createOscillator(),g=ac.createGain();o.frequency.value=f;g.gain.setValueAtTime(.08,t);g.gain.exponentialRampToValueAtTime(.001,t+.25);o.connect(g);g.connect(ac.destination);o.start(t);o.stop(t+.26)}catch{}};
+const stop=()=>{clearInterval(timer);clearTimeout(demo);timer=demo=0};
+const time=()=>$('m5T').textContent=`⏱️ ${ui.mq5s} วิ`;
+const cue=t=>{const q=$('m5Q');q.className='cue relax'+(ui.mq5i===3?' p4c':'');q.textContent=t};
+const open=i=>{stop();ui.mq5i=i;ui.mq5s=15;const s=MQ5_S[i];$('no').textContent=`ท่าที่ ${i+1}/4`;$('ti').textContent=s.t;$('de').textContent=s.d;$('m5C').setAttribute('aria-label','ตัวละครสาธิต'+s.t.slice(3));$('nx').textContent=i<3?'ท่าถัดไป ➡️':'🔄 เริ่มใหม่';$('go').disabled=false;time();cue('👀 ดูท่าก่อน แล้วกดทำตาม');coach.show(i,false);
+  let t=false;const step=()=>{t=!t;mq5Show(t,0);demo=setTimeout(step,5000)};demo=setTimeout(step,1800)};
+$('go').onclick=()=>{stop();ui.mq5s=15;$('go').disabled=true;time();tone(440);mq5Show(true,5);let was=true;
+  timer=setInterval(()=>{ui.mq5s--;time();if(ui.mq5s<=0){stop();coach.to(false);cue('🌟 เก่งมาก!');tone(580);$('go').disabled=false;return}const h=mq5Ph(ui.mq5i,ui.mq5s);if(h.t!==was){was=h.t;tone(h.t?440:330)}mq5Show(h.t,h.n)},1000)};
+$('nx').onclick=()=>open((ui.mq5i+1)%4);
+open(0);
+})();
+</script>
+</body>
+</html>
